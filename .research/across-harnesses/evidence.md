@@ -728,4 +728,48 @@ Notes:
   re-export; cyber-uni `.github` publish-gate allowlist includes `@repobuddy/upx`.
 - [0008](https://cyber-uni.github.io/decisions/0008-spikyuni-home/) kept `@repobuddy/upx`
   when the GitHub org moved to spikyuni. A GitHub move to cyber-uni can do the same (S1)
-  or take a new name (S2/S3).
+  or take a new name (S2/S3), or stop publishing (S0). S0 is the lean once the runner is
+  native.
+
+## Claim E41
+
+Date: 2026-12-20
+Status: supports
+Confidence: high
+
+Source:
+- Label: @antfu/ni (nlx — download & execute)
+- URL: https://www.npmjs.com/package/@antfu/ni
+- URL: https://github.com/antfu-collective/ni
+- Local: /home/unional/code/unional/second-brain/stars/js-build.md
+- Type: official docs / source
+
+Notes:
+- `nlx vitest` maps to `npx` / `yarn dlx` / `pnpm dlx` / `bunx` / `deno run npm:` / `nubx` /
+  `aube dlx` from the lockfile or `packageManager` field via `package-manager-detector`.
+- It does not download packages itself. It picks the agent and execs that agent's
+  execute-once command.
+- `--local` prefers an already-installed local binary (`pnpm exec` / `yarn exec`).
+- With no lockfile, ni uses `defaultAgent` (prompt, or `NI_DEFAULT_AGENT`).
+- Phase 2 for upx is this shape: detect, spawn, do not reimplement the registry client.
+  Security (lifecycle scripts, cache, typosquatting) stays with npx/bunx/dlx.
+
+## Claim E42
+
+Date: 2026-12-20
+Status: supports
+Confidence: high
+
+Source:
+- Label: upx spec — npx fallback is the *target* package
+- URL: /home/unional/code/spikyuni/upx/packages/upx/.agents/spec/README.md
+- URL: /home/unional/code/spikyuni/upx/packages/upx/src/run.ts (`spawnNpx`)
+- Type: source
+
+Notes:
+- On a miss, `upx` runs `npx <pkg>@<range> [args…]` with the spec *exactly as given*, then
+  prints `upx: no installed <pkg> satisfies "<range>", using npx`.
+- That `npx` is the target CLI (`semver`, `gherkin-cli`, …), not `@repobuddy/upx`.
+- `npx -y @repobuddy/upx` is a different invocation: it distributes *upx*. Native + curl
+  replace that one. Phase 1 keeps the first.
+- `--local-only` already skips npx and exits 127. Unchanged in both phases.

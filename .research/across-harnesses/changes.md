@@ -53,3 +53,14 @@
 - Material conclusion change: yes — B5a taken; npm-scope options written; topic home is
   this repo.
 - Trigger: user 2026-12-20; E40.
+
+## 2026-12-20 (S0, phase 1 npx, phase 2 ni)
+
+- Changed: npm package of upx is not required once the runner is native (Q8 lean **S0**).
+  Split two `npx` roles (E42). Phase 1 miss = spawn `npx` (taken). Phase 2 = `@antfu/ni`
+  `nlx`-shaped detector (stretch, E41). Dropped B4 as a bootstrap. Skill install from
+  GitHub, not npm.
+- Why: user asked whether npm is needed when going native, and named P1 reuse-npx / P2
+  detect-and-pick like ni.
+- Material conclusion change: yes — S0 lean; B4 dropped; P1/P2 written.
+- Trigger: user 2026-12-20; E41, E42.

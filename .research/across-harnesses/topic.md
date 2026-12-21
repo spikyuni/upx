@@ -131,10 +131,12 @@ redirect). The taken direction is `cyber-uni/upx` as a universal agentic tool. 0
 parks it in spikyuni; a superseding record is org-site work, not this topic. cynapse is
 separate. Transfer is a later `transfer-repo-to-org` pass.
 
-**F16.** npm `@repobuddy/upx` is 0.2.0 (~4.5k downloads last month). Unscoped `upx` is the
-packer. `@cyber-uni/upx` is unpublished. Q8 options S1 (keep name), S2 (new name only), S3
-(new name + deprecate old). PATH will not read the npm name after B5; cold start, `skills/`
-on the registry, and existing callers will (E40).
+**F16.** Two `npx` roles (E42). Miss fallback is `npx <target>` and does not need `upx` on
+npm. Distributing `upx` via npm is what curl replaces. **Q8 lean S0:** no successor package;
+deprecate or freeze `@repobuddy/upx`. S1–S3 only if an npm channel is still wanted.
+
+**F17.** Phase 1 miss: spawn `npx` (taken). Phase 2 stretch: detect `npx`/`bunx`/`dlx` like
+`@antfu/ni` `nlx` (E41); do not implement a registry client inside upx.
 
 ## Contradictions
 
@@ -155,8 +157,8 @@ on the registry, and existing callers will (E40).
 
 - **Q1.** After a host-side `npm i -g @repobuddy/upx`, is `upx` on PATH? **No in this Grok shell.**
   Other harnesses not run. Multi-Node (mise) is the reason, not sandbox.
-- **Q2.** Does `npx -y @repobuddy/upx` succeed under each default sandbox, or only after network
-  approval?
+- **Q2.** Does phase 1 `npx <target>` succeed under each default sandbox, or only after
+  network approval? (Was `npx -y @repobuddy/upx`; retargeted off distributing upx.)
 - **Q3.** Should cyber-agentkit *consume* upx (rewrite its remaining `npx` lines, if any) once the
   bootstrap exists, or only recommend it? Its own CLI already uses forwarders.
 - **Q4.** Name collision with the unrelated `upx` executable packer on PATH: does setup need to
@@ -166,10 +168,9 @@ on the registry, and existing callers will (E40).
   **assumed to work** (user, 2026-12-20).
 - **Q7.** Runner packaging under B5. **Taken (2026-12-20):** Windows required → native
   **B5a** (Rust or C). B5b and B5d rejected. B5c parked (tsn has no Windows).
-- **Q8.** npm scope after the GitHub move. Expanded: **S1** keep `@repobuddy/upx`, **S2**
-  `@cyber-uni/upx` only, **S3** publish `@cyber-uni/upx` and deprecate `@repobuddy/upx`.
-  **S4–S6** closed (unscoped packer; `@spikyuni` / `@cyberuni` wrong org). Lean S3 vs S1;
-  not taken. Binary name stays `upx`.
+- **Q8.** npm package after going native. **Lean S0 (2026-12-20):** not required; deprecate
+  or freeze `@repobuddy/upx`. S1–S3 only if an npm channel is still wanted. S4–S6 closed.
+  Binary name stays `upx`. Phase 1 miss = spawn `npx`. Phase 2 = ni-like detector (stretch).
 - **Q9.** cynapse, and a 0009 supersede. **Closed for this topic:** cynapse is separate
   work; the 0009 record lives on the cyber-uni site.
 
@@ -188,6 +189,7 @@ on the registry, and existing callers will (E40).
 - GitHub: `spikyuni/upx` (redirects from `repobuddy/upx`, `cyber-civitas/upx`)
 - npm: `@repobuddy/upx` downloads; 404s for `@cyber-uni/upx` / `@cyberuni/upx` / `@spikyuni/upx`;
   unscoped `upx` 1.0.6
+- @antfu/ni `nlx` — https://github.com/antfu-collective/ni
 - universal-plugin CLI forwarder / ADR-0022
 - Grok Build skills docs — `~/.grok/docs/user-guide/08-skills.md`
 - Local `.research/{package-manager-skills,skill-resolution,harness-detection,plugin-dependencies-and-overrides}`

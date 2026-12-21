@@ -32,18 +32,15 @@ add` independently writes a Claude Code target (`createProjectSkillsDirByDefault
 not grow a second copy of the 78-agent list.
 
 **A standalone `/upx` skill is simpler than `/cyber-agentkit:upx`.** Put `skills/upx/` in
-the upx package (repo `cyber-uni/upx`; npm today `@repobuddy/upx`, which currently ships
-none). The skill is named `upx` everywhere. A plugin
-skill would be `/cyber-agentkit:upx` on Claude Code and Codex, and plugin `dependencies` only exist
-on Claude Code. The skill's job is bootstrap-if-missing, then `upx`. Other skills keep saying
-`upx pkg@^major`; they must not point at this skill's `scripts/` (that forwarder pattern is for a
-skill's *own* CLI, which cyber-agentkit already uses).
+the git repo (`cyber-uni/upx`). The skill is named `upx` everywhere. A plugin skill would be
+`/cyber-agentkit:upx` on Claude Code and Codex, and plugin `dependencies` only exist on
+Claude Code. The skill's job is bootstrap-if-missing (curl), then `upx`. Other skills keep
+saying `upx pkg@^major`; they must not point at this skill's `scripts/`.
 
 **Do not land setup on `npx cyber-agentkit@latest`.** `@latest` is a dist-tag; upx itself treats
-those as always-miss and slower than calling `npx` directly. A named setup belongs on the upx
-package (today `@repobuddy/upx`) and should install a self-contained CLI onto `~/.local/bin`
-(plus `upx update`), not `npm i -g` and not a writer of 78 vendor skill folders. Skill
-*discovery* still calls `npx skills add`.
+those as always-miss. Setup is the curl installer in this repository, not an npm package and
+not a writer of 78 vendor skill folders. Skill *discovery* still calls `npx skills add`
+against the GitHub repo.
 
 **This work lives in upx, not cyber-agentkit.** cyber-agentkit is a consumer. The binary, the
 curl installer, `upx update`, the PATH doctor, and `skills/upx/` all belong in this repository
@@ -55,8 +52,28 @@ native rewrite (**B5a**, Rust or C): ancestor `node_modules`, JSON, `semver.sati
 Windows shebang / `PATH`×`PATHEXT` / `cmd.exe` caret-escaping of `^` ranges (E34). **B5d**
 (POSIX shell runner) is out. **B5b** (Node payload) is out: the call was native. **B5c** (tsn of
 the current TypeScript) is parked: tsn has no Windows prebuilts (E35). `tsrs` is Oxc's checker,
-not a native compiler. Rust vs C under B5a is implementation. Even a native `upx` still needs
-Node to spawn JavaScript package bins; native is `upx`'s own startup.
+not a native compiler. Rust vs C under B5a is implementation. Native is `upx`'s own startup.
+Spawning a JavaScript *target* still needs a JS runtime on PATH; that is not a reason to
+publish `upx` itself to npm.
+
+**The npm package is not required once `upx` is native (Q8 → S0).** Two different `npx`
+invocations get conflated (E42):
+
+1. *Distributing upx:* `npx -y @repobuddy/upx` / `npm i -g @repobuddy/upx`. This is the
+   package. Curl + GitHub Releases replace it.
+2. *Miss fallback for the target:* `upx semver@^7` misses → `npx semver@^7`. Already in the
+   spec. It does not need `upx` to be on the registry.
+
+**Phase 1 (taken):** native binary; on a miss, spawn `npx` exactly as today. Cold start for
+`upx` itself is curl, not `npx -y @repobuddy/upx` (B4 dropped). The `/upx` skill lives in the
+git repo (`npx skills add cyber-uni/upx --skill upx`). Deprecate `@repobuddy/upx` with no
+successor, or leave it frozen. **S1–S3 only if** you still want an npm channel for
+skill-from-registry or a Node build for a platform you have not shipped a binary for.
+
+**Phase 2 (stretch):** on a miss, pick the execute-once tool the way [`@antfu/ni`](https://github.com/antfu-collective/ni)
+`nlx` does — `npx` / `bunx` / `pnpm dlx` / `yarn dlx` from lockfile or agent — rather than
+reimplementing a registry client (E41). Security (lifecycle scripts, cache, typosquatting)
+stays with the tool you spawn. Inlining a downloader is out of phase 2.
 
 **Move the repo to `cyber-uni/upx` and treat the org as universal agentic tools.** Taken.
 Today's GitHub repo is `spikyuni/upx`; `repobuddy/upx` and `cyber-civitas/upx` already redirect.
@@ -65,20 +82,16 @@ spikyuni and describes cyber-uni as the agent-*plugin* org; a superseding record
 that site, not in this topic. cynapse is separate work (Q9 closed). Transfer is a later
 `transfer-repo-to-org` pass (OIDC pins `owner/repo`). The **binary** name stays `upx`.
 
-**npm scope after the move is still open (Q8).** The GitHub move does not force a package
-rename: [0008](https://cyber-uni.github.io/decisions/0008-spikyuni-home/) already kept
-`@repobuddy/upx` across an org move. Unscoped `upx` is the packer (S4, closed). After B5 the
-PATH bin does not care about the npm name; the name still matters for `npx -y <name>` cold
-start, for shipping `skills/` on the registry, and for `adopt-upx` / `universal-plugin`
-callers (~4.5k downloads last month, E40). Options: **S1** keep `@repobuddy/upx`, **S2**
-publish `@cyber-uni/upx` only, **S3** publish `@cyber-uni/upx` and deprecate
-`@repobuddy/upx`. Lean **S3** if the org story is the point; **S1** if zero caller churn is.
+**npm scope (Q8): lean S0.** Do not publish a new package. Deprecate or freeze
+`@repobuddy/upx`. S1–S3 stay as "keep an npm channel" options, not the default. Unscoped
+`upx` remains the packer (S4). The binary name stays `upx`.
 
 **"Always install as a skill" via `npx skills add` is enough for discovery, including Claude Code.**
 (Q6 assumed: `skills add` on a buddy-agent-harness directory-level `.claude/skills` bridge works.)
-It still leaves `upx` as `command not found` until the `~/.local/bin` bootstrap runs. Keep a
-cold-start line: `npx -y @repobuddy/upx <same args>` when `command -v upx` fails *and* the
-self-contained bin cannot be written.
+Install from GitHub, not npm: `npx skills add cyber-uni/upx --skill upx`. It still leaves
+`upx` as `command not found` until the `~/.local/bin` bootstrap runs. If curl cannot write,
+the agent calls `npx <target>` directly — the documented "when not to use upx" path — not
+`npx -y @repobuddy/upx`.
 
 cyber-agentkit's role is consumer and optional recommender, not the home of the binary. Its own CLI
 is already solved by ADR-0022 forwarders.
@@ -99,26 +112,23 @@ is already solved by ADR-0022 forwarders.
 
 ```text
 Layer A — binary (harness-agnostic, Node-prefix-independent)
-  installer/update/PATH doctor: POSIX install.sh → ~/.local/bin  (herdr/claude; .ps1 on Windows)
-  runner (hot path): native (Rust/C or tsn of current TS) or Node payload + launcher
-    not POSIX sh, if Windows + semver.satisfies stay
-  do not use npm i -g as the PATH strategy (Q1 failed)
-  cold start: npx -y @repobuddy/upx <args>  (still Node/npx, for machines that refuse curl)
-  even a native upx still needs Node to spawn JS package bins; native is upx's own startup
+  installer/update/PATH doctor: POSIX install.sh → ~/.local/bin  (GitHub Releases; .ps1 on Windows)
+  runner: native B5a
+  phase 1 miss: spawn npx <target>@<range>   (already the spec; not npx @repobuddy/upx)
+  phase 2 miss (stretch): detect bunx / pnpm dlx / yarn dlx / npx like @antfu/ni nlx
+  no npm package of upx required
 
 Layer B — skill (Agent Skills shape)
-  cyber-uni/upx (today @repobuddy/upx)  →  skills/upx/SKILL.md   name: upx
-  if command -v upx fails → run Layer A, else use upx
-  optional scripts/setup.mjs (relative path, this skill only)
+  skills/upx/SKILL.md in the git repo   name: upx
+  if command -v upx fails → curl installer (Layer A), else use upx
 
 Layer C — install adapters (reuse, do not own)
-  npx skills add … --skill upx [-g]
-  pnpm: ship skills/upx so approve/hoist works
+  npx skills add cyber-uni/upx --skill upx [-g]
   plugin: only if someone wants marketplace install; do not make it the only path
 
 Layer D — consumers
   other skills: `upx pkg@^major` (adopt-upx)
-  fallback: `npx -y @repobuddy/upx pkg@^major`
+  if upx missing: `npx pkg@^major` (not npx @repobuddy/upx)
   cyber-agentkit own CLI: keep forwarders
 ```
 
@@ -126,17 +136,16 @@ Layer D — consumers
 
 | ID | Home | Typed form | When it is enough |
 | --- | --- | --- | --- |
-| **O1** | `skills/upx/` inside the upx package (`cyber-uni/upx`; npm today `@repobuddy/upx`) | `/upx` | Default. Matches the binary. Install with `npx skills add` (Claude Code included). pnpm and `skills sync` can see it. |
+| **O1** | `skills/upx/` in the git repo (`cyber-uni/upx`) | `/upx` | Default. Matches the binary. `npx skills add cyber-uni/upx --skill upx` (Claude Code included). No npm package required. |
 | **O2** | cyber-agentkit plugin skill | `/cyber-agentkit:upx` on Claude/Codex | Only if you want it bundled with the plugin; still does not put `upx` on PATH. |
 | **O3** | A third plugin that only ships `/upx` | `/<that-plugin>:upx` on Claude/Codex | Extra marketplace surface; no PATH win over O1. |
 | **O4** | No skill; AGENTS.md plus PATH | none | Harness-count independent, but agents follow skills better for bootstrap. |
 | **O5** | Every consumer skill embeds an upx forwarder | n/a | Works without PATH; does not scale (N copies of the same script). |
 
-Recommended from the evidence: **O1 + B5 + B5a**, with B4 as cold start and O4 as the AGENTS.md
-line for machines that never load skills. Installer is shell; runner is native (Windows
-required). O2 is optional duplication, not the source of truth. B1 is documented today and
-should not be the agent-facing bootstrap. Repo home: **`cyber-uni/upx`** (taken). npm scope:
-**Q8 / S1–S3** below.
+Recommended from the evidence: **O1 + B5 + B5a + S0**, phase 1 miss = spawn `npx`. O4 is the
+AGENTS.md line for machines that never load skills. B4 (`npx -y @repobuddy/upx`) is not a
+bootstrap for a native binary. O2 is optional duplication. Repo home: **`cyber-uni/upx`**
+(taken). Phase 2 miss-dispatcher is stretch.
 
 ### Options (bootstrap command)
 
@@ -145,7 +154,7 @@ should not be the agent-facing bootstrap. Repo home: **`cyber-uni/upx`** (taken)
 | **B1** | `npm i -g @repobuddy/upx` | What upx documents today. **Q1 failed here:** global prefix is not on PATH; eight Node versions. Reject as the PATH strategy. |
 | **B2** | `npx cyber-agentkit@latest setup-upx` | Reject as the funnel. Dist-tag, wrong package. |
 | **B3** | Skill-local `scripts/setup.mjs` that writes a shim onto a dir already on PATH | In-session form of B5. Prefer it call the same installer as curl, not `npm i -g`. |
-| **B4** | `npx -y @repobuddy/upx` with no persist | Cold start where npx works. Pays the cost upx exists to avoid. Keep as fallback. |
+| **B4** | `npx -y @repobuddy/upx` with no persist | Distributes *upx* via npm. **Dropped** once the runner is native (S0). The miss path is `npx <target>`, not this. |
 | **B5** | `curl -fsSL …/install.sh \| sh` into `~/.local/bin`, plus `upx update` | Matches claude/herdr/grok on this machine. Independent of which Node is active. **Preferred PATH strategy.** Installer is shell. Runner is **B5a**. |
 
 ### Options (runner packaging, under B5)
@@ -170,30 +179,39 @@ should not be the agent-facing bootstrap. Repo home: **`cyber-uni/upx`** (taken)
 | Keep TypeScript source | no | no | **yes** | yes |
 | `upx`'s own cold start | ~ms | ~ms | ~ms | Node VM (part of 106ms vs 68ms `.bin`) |
 
-Even a native `upx` still needs Node on PATH to spawn JavaScript package bins. Native is `upx`'s startup, not eliminating Node.
+A native `upx` still needs a JS runtime on PATH to *spawn a JavaScript target bin*, and phase 1
+needs `npx` on PATH for a miss. Neither requires publishing `upx` to npm.
+
+### Phases (miss path)
+
+| Phase | Miss behaviour | Status |
+| --- | --- | --- |
+| **P1** | Spawn `npx <pkg>@<range>` exactly as the spec does today | **Taken.** No registry client inside upx. |
+| **P2** | Detect the execute-once tool (`npx` / `bunx` / `pnpm dlx` / `yarn dlx`) like `@antfu/ni` `nlx`, then spawn it | Stretch. Do not download packages inside upx. Security and cache stay with the chosen tool. |
 
 ### Options (npm scope after `cyber-uni/upx`, Q8)
 
-The **binary** is `upx` in every option. npm `upx` is the packer (1.0.6) — S4 is closed. `@cyber-uni/upx` and `@cyberuni/upx` and `@spikyuni/upx` are unpublished (E40). `@repobuddy/upx` is 0.2.0, four versions, ~4.5k downloads last month, ~1k last week. `universal-plugin` depends on `@repobuddy/upx@^0.2.0` and still ships a deprecated `upx` bin re-export. `adopt-upx` tells people `npm i -g @repobuddy/upx`. The cyber-uni publish-gate allowlist names `@repobuddy/upx`. The `@cyber-uni` npm org exists (0 packages listed on its org page; `@cyber-uni/project-tracker@0.3.0` is on the registry). `@cyberuni/agent-harness` is the leftover name of cyber-agentkit.
+The **binary** is `upx` in every option. npm `upx` is the packer (1.0.6) — S4 is closed.
+`@repobuddy/upx` is 0.2.0, ~4.5k downloads last month (E40). Those downloads are people
+installing *upx via npm*, which curl replaces.
 
-After B5, PATH does not read the npm name. The name still appears in:
-
-1. Cold start: `npx -y <name> <args>` when curl cannot write `~/.local/bin`.
-2. Skill distribution: `npx skills add` from the published package's `skills/upx/`.
-3. Existing docs, allowlists, and the `universal-plugin` dependency.
+After B5a + P1, PATH does not read an npm name of `upx`. Remaining reasons to keep a package
+are optional: skill-from-registry, pnpm skill hoist, a Node build for a platform with no
+binary. Skill install from GitHub does not need them.
 
 | ID | npm name | What happens | Cost |
 | --- | --- | --- | --- |
-| **S1** | Keep `@repobuddy/upx` | GitHub moves; package name does not. Same as [0008](https://cyber-uni.github.io/decisions/0008-spikyuni-home/). Zero caller churn. | Package lives under `repobuddy` while the repo and org story are cyber-uni. |
-| **S2** | `@cyber-uni/upx` only | New package; stop publishing the old name. Matches GitHub and the org. `@cyber-uni` already publishes other packages. | Breaks `npx -y @repobuddy/upx`, the `universal-plugin` dep, `adopt-upx`, the publish-gate allowlist, and every documented install line. |
-| **S3** | Publish `@cyber-uni/upx`, deprecate `@repobuddy/upx` | New name is the source of truth. Old name keeps installing for a while (`npm deprecate` points at the new one; optional last releases that re-export or depend on the new package). | Two names until the deprecate window ends. Callers migrate once. |
+| **S0** | No successor package. Deprecate or freeze `@repobuddy/upx` | Curl + GitHub Releases + `skills/` in git. **Lean.** Matches native P1. | `adopt-upx` and `universal-plugin`'s `@repobuddy/upx` dep must point at curl / drop the dep. ~4.5k npm installs/month move to curl. |
+| **S1** | Keep `@repobuddy/upx` | GitHub moves; keep publishing a Node (or empty) package. Same as [0008](https://cyber-uni.github.io/decisions/0008-spikyuni-home/). | An npm channel you no longer need for the runner. |
+| **S2** | `@cyber-uni/upx` only | New package; stop the old name. | Same work as S3 without a deprecate window. |
+| **S3** | Publish `@cyber-uni/upx`, deprecate `@repobuddy/upx` | New npm channel plus a migrate path. | Two names. Only if you still want npm. |
 | **S4** | Unscoped `upx` | — | **Closed.** Taken by the packer wrapper 1.0.6. |
 | **S5** | `@spikyuni/upx` | Scope is reserved and empty. | Wrong org the moment GitHub moves to cyber-uni. |
 | **S6** | `@cyberuni/upx` (no hyphen) | Empty; `@cyberuni/agent-harness` is the old toolkit name. | Old org. Do not reopen it for a new package. |
 
-Lean: **S3** if declaring cyber-uni as universal agentic tools is the point of the move; **S1** if the GitHub transfer should not touch npm. S2 without a deprecate window is the same break S3 avoids. Do not pick S4–S6.
-
-A native curl install makes S1 cheaper than it looks: most agent sessions will run `upx` from `~/.local/bin` and never type the npm name. The remaining typed name is the cold-start line and `npx skills add`. Those two lines are cheap to change in this repo; the expensive ones are `adopt-upx` and `universal-plugin`, which are other packages.
+Lean: **S0**. S1–S3 only if an npm channel is still wanted. Do not pick S4–S6. `adopt-upx`
+and `universal-plugin` change in those packages: install line becomes curl; drop the
+`@repobuddy/upx` dependency.
 
 ### Why "always a skill" does not finish the job
 
@@ -238,8 +256,9 @@ High on the spec split, skill-folder map, installer catalogs, plugin namespacing
 "not ambient" contract, **Q1 on this Grok shell**, the **installer=shell / runner=native
 (B5a)** split (E34, Q7), and the **current GitHub home** (`spikyuni/upx`, E36). High on 0009
 currently parking `upx` in spikyuni (E37) — the move to `cyber-uni/upx` is a taken direction.
-High on which npm names are taken or empty (E40). Medium on other harnesses' default shells.
-Medium on S1 vs S3 as the npm-scope pick (Q8): the facts are solid, the product call is not.
+High on which npm names are taken or empty (E40), and on the **two `npx` roles** (E42): miss
+fallback does not need an upx package. Medium on other harnesses' default shells. Phase 2
+detector details (which lockfile, bun with no lockfile) are thin.
 
 ## Strongest support
 
@@ -254,6 +273,8 @@ Medium on S1 vs S3 as the npm-scope pick (Q8): the facts are solid, the product 
 - E35 — `tsrs` is a checker; tsn is TS→native; tsn has no Windows prebuilts.
 - E36, E37 — GitHub home is `spikyuni/upx`; 0009 parks it there; this session reverses that.
 - E40 — `@repobuddy/upx` downloads and callers; `@cyber-uni/upx` unpublished; unscoped `upx` taken.
+- E41 — `@antfu/ni` `nlx` is the prior art for P2: detect agent, spawn `npx`/`bunx`/`dlx`.
+- E42 — miss fallback is `npx <target>`, not `npx @repobuddy/upx`.
 - E15, E16, E25, E26 — plugin namespacing, forwarders for *own* CLIs, no cross-harness plugin
   dependencies, no env var for skill folder on most harnesses.
 - E23, E24 — neither package ships an `upx` skill today.
@@ -269,8 +290,9 @@ Medium on S1 vs S3 as the npm-scope pick (Q8): the facts are solid, the product 
   one harness.
 - If most new harnesses scan `.agents/skills` (57 of 78 in `skills` already), the catalog tax is
   concentrated on holdouts, not on "every harness".
-- E40 / 0008 — keeping `@repobuddy/upx` (S1) is the precedent and avoids ~4.5k-download
-  caller churn; that weakens an S2/S3-now pick.
+- E40 / 0008 — keeping `@repobuddy/upx` (S1) avoids caller churn; under S0 that churn is
+  real (`adopt-upx`, `universal-plugin`) and has to be paid in those packages.
+- Codex default sandbox: phase 1 miss still needs network for `npx` (same as today).
 
 ## Not supported
 
@@ -288,14 +310,16 @@ Medium on S1 vs S3 as the npm-scope pick (Q8): the facts are solid, the product 
 - That moving the GitHub repo can wait on 0009 remaining true (E37: a new record is required).
 - That a GitHub move requires an npm rename (0008 kept `@repobuddy/upx`; S1 is valid).
 - That unscoped `upx` is available (S4, packer 1.0.6).
+- That a native `upx` must be published to npm in order to fall back to `npx` (E42).
+- That phase 2 should download packages itself rather than spawn `npx`/`bunx`/`dlx` (E41).
 
 ## Thin evidence
 
 - Live PATH after a global upx install in Claude Code, Codex, Cursor, Copilot (Q1 was probed only in this Grok shell).
 - Rust vs C under B5a (semver crate and Windows spawn are well-trodden in Rust; C is smaller).
-- How long to keep publishing `@repobuddy/upx` under S3, and whether those last releases re-export `@cyber-uni/upx` or only `npm deprecate`.
-- Whether the `@cyber-uni` npm org can trusted-publish from `cyber-uni/upx` today (org page listed 0 packages; `@cyber-uni/project-tracker` is on the registry).
-- Default-sandbox `npx -y @repobuddy/upx` (Q2).
+- Phase 2 agent detection at a cwd with no lockfile (ni prompts or uses `defaultAgent`).
+- Whether `npx skills add owner/repo --skill upx` from GitHub is enough without an npm `skills/` package (assumed; vercel-labs/skills already installs from GitHub).
+- Default-sandbox `npx <target>` on a miss (Q2, retargeted off `@repobuddy/upx`).
 - Whether Grok's typed `/upx` collides with a plugin skill of the same name (Q5).
 - Windows `npx.cmd` / PATHEXT / PowerShell execution policy per harness.
 - `npx skills add` onto a buddy-agent-harness directory-level `.claude/skills` bridge (Q6, assumed).
@@ -314,6 +338,6 @@ Medium on S1 vs S3 as the npm-scope pick (Q8): the facts are solid, the product 
 - tsn ships Windows prebuilts (would reopen B5c).
 - A new cyber-uni decision supersedes 0009's "spikyuni stays with upx" (org site, not this topic).
 - `spikyuni/upx` is transferred to `cyber-uni/upx`.
-- `@cyber-uni/upx` is published, or `@repobuddy/upx` is deprecated.
+- `@repobuddy/upx` is deprecated with no successor (S0), or a successor is published (reopens S1–S3).
 - mise (or npm) starts shimming arbitrary `npm i -g` bins onto PATH.
 - cyber-agentkit starts calling `upx` from skills instead of forwarders.
