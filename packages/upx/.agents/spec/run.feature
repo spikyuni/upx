@@ -146,6 +146,13 @@ Feature: upx — the local-first package runner
     And stderr contains "error:"
     And stderr contains "nobin"
 
+  Scenario: a bin without its execute bit runs through the interpreter its shebang names
+    Given the local "tool-a" bin is not executable
+    And the local "tool-a" bin exits with code 3 for the given arguments
+    When I run "upx tool-a@^1.0.0 build --flag"
+    Then stdout contains "TOOL-A-LOCAL build --flag"
+    And the exit code is 3
+
   # ── Scoped packages ──
 
   Scenario: a scoped package resolves on the last @ and runs locally

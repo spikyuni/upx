@@ -50,7 +50,8 @@ export function findLocalInstalls(pkg: string, cwd: string): Install[] {
 //
 // POSIX spawns a file and the kernel honours its `#!` line. Windows has neither: a script is not
 // a program there, and `npm`/`npx` are `.cmd` shims only `cmd.exe` can interpret. The helpers
-// below are the whole of that difference; every one of them is skipped outright on POSIX.
+// below are the whole of that difference; POSIX uses only the `#!` reader, for a bin that lacks its
+// execute bit.
 
 /** cmd.exe metacharacters — `^` above all, which is in every caret range `upx` forwards. */
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g
@@ -128,10 +129,10 @@ function readShebang(file: string): string[] | undefined {
 }
 
 /** Windows never honours a `#!` line, so a package's JavaScript bin cannot be spawned as a
- *  program. `upx` reads the shebang and spawns the interpreter it names itself — `node`, however
- *  the shebang spells it, becomes the Node already running, so the child needs nothing on `PATH`.
- *  A bin with no shebang is already a real executable and is spawned as it stands. */
-function windowsBinCommand(binPath: string): [string, string[]] {
+ *  program; nor can a POSIX bin without its execute bit. `upx` reads the shebang and spawns the
+ *  interpreter it names itself — `node`, however the shebang spells it, becomes the Node already
+ *  running, so the child needs nothing on `PATH`. A bin with no shebang is spawned as it stands. */
+function shebangCommand(binPath: string): [string, string[]] {
 	const shebang = readShebang(binPath)
 	if (!shebang) return [binPath, []]
 
@@ -184,14 +185,20 @@ export function findGlobalInstall(pkg: string): Install | undefined {
 
 export function spawnBin(binPath: string, args: string[]): number {
 	if (isWindows) {
-		const [command, prefix] = windowsBinCommand(binPath)
+		const [command, prefix] = shebangCommand(binPath)
 		const spawnArgs = command === binPath ? args : [...prefix, binPath, ...args]
 		if (isBatchFile(command)) return spawnThroughCmd(command, spawnArgs)
 		const result = spawnSync(command, spawnArgs, { stdio: 'inherit' })
 		if (result.error) throw result.error
 		return result.status ?? 1
 	}
-	const result = spawnSync(binPath, args, { stdio: 'inherit' })
+	let result = spawnSync(binPath, args, { stdio: 'inherit' })
+	// npm sets the execute bit when it links a bin. A copy npm did not install may lack it, and
+	// nothing has run yet when the spawn is refused, so running the interpreter is a safe retry.
+	if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'EACCES') {
+		const [command, prefix] = shebangCommand(binPath)
+		if (command !== binPath) result = spawnSync(command, [...prefix, binPath, ...args], { stdio: 'inherit' })
+	}
 	if (result.error) throw result.error
 	return result.status ?? 1
 }

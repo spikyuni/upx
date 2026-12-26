@@ -309,6 +309,13 @@ test('a package that declares no bin fails loud', () => {
 	expect(result.stderr).toContain('nobin')
 })
 
+test('a bin without its execute bit runs through the interpreter its shebang names', () => {
+	fs.chmodSync(path.join(localNodeModules(), 'tool-a', 'bin.js'), 0o644)
+	const result = run(['tool-a@^1.0.0', 'build', '--flag'], { LOCAL_BIN_EXIT_CODE: '3' })
+	expect(result.stdout).toBe('TOOL-A-LOCAL build --flag\n')
+	expect(result.status).toBe(3)
+})
+
 // ── Scoped packages ──
 
 test('a scoped package resolves on the last @ and runs locally', () => {

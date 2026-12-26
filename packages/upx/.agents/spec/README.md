@@ -46,7 +46,8 @@ How `upx` turns `<pkg>@<range>` into a running binary:
    with **multiple** bins and **no** key matching the package name — or a package with **no** `bin`
    field — is a **fail-loud** error (`upx` never guesses which bin to run).
 5. **Spawn transparently or fall back.** On a match, spawn the resolved binary with the child arguments,
-   inheriting stdio, and exit with the child's exit code. On no match, run `npx` with the package spec
+   inheriting stdio, and exit with the child's exit code. A binary without its execute bit, as a copy
+   npm did not install may be, runs through the interpreter its `#!` line names. On no match, run `npx` with the package spec
    **exactly as given** (`npx <pkg>` for a bare package, `npx <pkg>@<range>` otherwise) plus the child
    arguments, pass the npx child's exit code through, and print the fallback notice — unless `--local-only`
    was given, in which case `upx` never runs `npx` on a miss: it prints a one-line notice (same fixed
@@ -118,7 +119,7 @@ Every scenario in [`run.feature`](./run.feature) maps to one of these behaviors:
 | **npx fallback** | no satisfying install → `npx` with the spec as given (bare → `npx <pkg>`); fixed stderr notice; non-zero npx exit passes through |
 | **no side effects** | a fallback leaves `node_modules` and the `npm root -g` store unchanged |
 | **transparent passthrough** | stdio inherited; args (incl. a bare `--`) forwarded verbatim; child exit code is `upx`'s |
-| **bin resolution** | differing bin name resolves; name-keyed match among several bins resolves; multi-bin-no-match / no-bin fail loud |
+| **bin resolution** | differing bin name resolves; name-keyed match among several bins resolves; multi-bin-no-match / no-bin fail loud; a bin without its execute bit runs through its `#!` interpreter |
 | **scoped packages** | `@scope/pkg@range` parses on the last `@` and resolves |
 | **argument boundary** | flag after the spec → child; unknown flag before the spec → fail loud |
 | **fail-loud** | missing / unparseable spec exits non-zero with an `error:` structured message |
