@@ -6,7 +6,7 @@
 		"coverage": { "outputs": ["coverage/**"] },
 		"test": { "dependsOn": ["^build", "build"] },
 		"test:dist": { "dependsOn": ["build"] },
-		"typecheck": { "dependsOn": ["^build"] },
+		"typecheck": { "dependsOn": ["^build", "build"] },
 		"verify": { "dependsOn": ["//#check", "build", "typecheck", "test"] }
 	}
 }
