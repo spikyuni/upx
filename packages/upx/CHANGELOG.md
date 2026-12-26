@@ -1,5 +1,19 @@
 # @repobuddy/upx
 
+## 0.3.0
+
+### Minor Changes
+
+- 76e409a: Add `--root <dir>` to search a folder outside `node_modules` and the global folder, such as an agent harness's plugin folder. The folder is the package itself, or holds it at `<dir>/<pkg>`. Repeat the flag for several. These folders come after local and global installs, and before `npx`. Without `--root`, `upx` finds the same copy as before.
+- d116f35: Add a library API. `resolvePackage(spec, { roots })` finds the installed copy that `upx` would run, and `runPackage(spec, { args, roots, localOnly })` runs it. A Node program that depends on `@repobuddy/upx` no longer needs `upx` on `PATH`.
+- 34368b4: Skip an installed copy whose bin file is missing, such as a package that was never built. `upx` crashed on such a copy. It now prints one line that names the copy, then tries the next one, then `npx`, or exits 127 under `--local-only`. The library returns that line as `notice`.
+
+### Patch Changes
+
+- 3241ff6: Stop the global lookup from contacting the registry. `upx` runs `npm root -g` to find global installs, and npm could use that call to check whether npm itself was out of date. That check is now off for the call, so `--local-only` makes no registry request.
+- eedd9eb: Run a bin that lacks its execute bit. npm sets that bit when it installs a package, but a copy that npm did not install may not have it, and `upx` crashed with `EACCES`. It now runs the interpreter named in the bin's `#!` line.
+- b8486b6: Include `CHANGELOG.md` in the published package.
+
 ## 0.2.0
 
 ### Minor Changes
