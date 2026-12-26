@@ -146,6 +146,13 @@ Feature: upx — the local-first package runner
     And stderr contains "error:"
     And stderr contains "nobin"
 
+  Scenario: a bin without its execute bit runs through the interpreter its shebang names
+    Given the local "tool-a" bin is not executable
+    And the local "tool-a" bin exits with code 3 for the given arguments
+    When I run "upx tool-a@^1.0.0 build --flag"
+    Then stdout contains "TOOL-A-LOCAL build --flag"
+    And the exit code is 3
+
   # ── Scoped packages ──
 
   Scenario: a scoped package resolves on the last @ and runs locally
@@ -199,9 +206,141 @@ Feature: upx — the local-first package runner
     And stderr does not contain "satisfies"
     And npx is never invoked
 
+  Scenario: the global lookup under --local-only makes no registry request
+    # npm itself may ask the registry whether npm is out of date, on any command
+    Given a shim "npm" that records its "npm_config_update_notifier" setting
+    When I run "upx --local-only cowsay@^1"
+    Then the exit code is 127
+    And the recorded setting is "false"
+
   Scenario: a --local-only after the package spec is forwarded to the child
     When I run "upx tool-a@^1.0.0 --local-only"
     Then stdout contains "TOOL-A-LOCAL --local-only"
+
+  # ── Extra roots ──
+
+  Scenario: --root runs the copy in a folder that is the package
+    Given a folder "plugin" that is the package "tool-p" at version "1.4.0" whose bin prints "TOOL-P-PLUGIN <args>"
+    When I run "upx --root plugin tool-p@^1.0.0 build"
+    Then stdout contains "TOOL-P-PLUGIN build"
+    And the exit code is 0
+
+  Scenario Outline: --root runs the copy in a folder that contains the package
+    Given a folder "holds" with the package "<pkg>" at version "1.4.0" in "holds/<pkg>" whose bin prints "HELD <args>"
+    When I run "upx --root=holds <pkg>@^1.0.0 build"
+    Then stdout contains "HELD build"
+
+    Examples:
+      | pkg          |
+      | tool-p       |
+      | @acme/tool-p |
+
+  Scenario: --root skips a copy whose version does not satisfy the range
+    Given a folder "plugin" that is the package "tool-p" at version "1.4.0" whose bin prints "TOOL-P-PLUGIN"
+    When I run "upx --root plugin tool-p@^2.0.0"
+    Then stdout contains "NPX-SHIM tool-p@^2.0.0"
+    And stdout does not contain "TOOL-P-PLUGIN"
+
+  Scenario: --root skips a folder that holds a different package, or does not exist
+    Given a folder "plugin" that is the package "other" at version "1.4.0"
+    And no folder "absent"
+    When I run "upx --local-only --root plugin --root absent tool-p@^1.0.0"
+    Then the exit code is 127
+
+  Scenario: a local or global install is preferred over one in an extra root
+    Given a folder "holds" with "tool-a" and "tool-b" at version "1.9.0" whose bins print "ROOT"
+    And a global install "tool-b" at version "1.4.0" whose bin prints "TOOL-B-GLOBAL"
+    When I run "upx --root holds tool-a@^1.0.0" and "upx --root holds tool-b@^1.0.0"
+    Then the first stdout contains "TOOL-A-LOCAL"
+    And the second stdout contains "TOOL-B-GLOBAL"
+
+  Scenario: --root with no folder fails loud
+    When I run "upx --root --local-only tool-a"
+    Then the exit code is 1
+    And stderr contains "error: --root needs a folder"
+
+  # ── Broken copies ──
+
+  Scenario: a copy whose bin file is missing is skipped with one line, and the next copy runs
+    Given the bin file of the local "tool-a" is missing
+    And a global install "tool-a" at version "1.9.0" whose bin prints "TOOL-A-GLOBAL <args>"
+    When I run "upx tool-a@^1.0.0 build"
+    Then stdout contains "TOOL-A-GLOBAL build"
+    And stderr is one line that contains "upx: skipped tool-a@1.2.3" and "its bin file is missing"
+    And the exit code is 0
+
+  Scenario: broken global and extra-root copies are skipped too, then npx runs
+    Given a global install "tool-b" at version "1.4.0" whose bin file is missing
+    And a folder "holds" with "tool-b" at version "1.4.0" whose bin file is missing
+    When I run "upx --root holds tool-b@^1.0.0 build"
+    Then stdout contains "NPX-SHIM tool-b@^1.0.0 build"
+    And stderr contains "upx: skipped tool-b@1.4.0" twice
+
+  Scenario: --local-only exits 127 when the only satisfying copy is broken
+    Given the bin file of the local "tool-a" is missing
+    When I run "upx --local-only tool-a@^1.0.0"
+    Then the exit code is 127
+    And stderr contains "upx: skipped tool-a@1.2.3"
+    And stderr contains "skipped npx (--local-only)"
+
+  Scenario: a broken copy that does not satisfy the range is not mentioned
+    Given the bin file of the local "tool-a" is missing
+    When I run "upx tool-a@^2.0.0"
+    Then stderr does not contain "skipped"
+
+  Scenario: the library skips a broken copy, and returns the line instead of printing it
+    Given the bin file of the local "tool-a" is missing
+    And a folder "holds" with "tool-a" at version "1.4.0" whose bin prints "HELD"
+    When a Node program calls runPackage("tool-a@^1.0.0", { roots: ["holds"] })
+    Then stdout contains "HELD"
+    And the returned notice contains "upx: skipped tool-a@1.2.3"
+    And the library prints nothing
+
+  # ── Library ──
+
+  Scenario: the library resolves and runs a bin with no upx on PATH
+    Given no "upx" on PATH
+    When a Node program imports "@repobuddy/upx" and calls resolvePackage("tool-a@^1.0.0")
+    Then it returns kind "installed" with version "1.2.3", the package folder, and the bin's path
+    When it calls runPackage("tool-a@^1.0.0", { args: ["build", "--flag"] })
+    Then stdout contains "TOOL-A-LOCAL build --flag"
+    And it returns kind "exit" with code 0
+
+  Scenario: the library chooses the copy in an extra root by its version
+    Given a folder "plugin" that is the package "tool-p" at version "1.4.0" whose bin prints "TOOL-P-PLUGIN"
+    When a Node program calls runPackage("tool-p@^1.0.0", { roots: ["plugin"] })
+    Then stdout contains "TOOL-P-PLUGIN"
+    When it calls resolvePackage("tool-p@^2.0.0", { roots: ["plugin"] })
+    Then it returns kind "missing"
+
+  Scenario: the library runs the copy in an extra root that contains the package
+    Given a folder "holds" with the package "tool-p" at version "1.4.0" in "holds/tool-p" whose bin prints "HELD"
+    When a Node program calls runPackage("tool-p@^1.0.0", { roots: ["holds"] })
+    Then stdout contains "HELD"
+
+  Scenario: the library falls back to npx on a miss, and returns the notice instead of printing it
+    When a Node program calls runPackage("cowsay@^1.0.0", { args: ["hi"] })
+    Then stdout contains "NPX-SHIM cowsay@^1.0.0 hi"
+    And the returned notice contains "using npx"
+    And the library prints nothing
+
+  Scenario Outline: a localOnly library miss is 127, with no registry request
+    When a Node program calls runPackage("<spec>", { localOnly: true })
+    Then it returns kind "exit" with code 127
+    And npx is never invoked
+    And npm's own update check is turned off for the global lookup
+
+    Examples:
+      | spec          |
+      | cowsay@^1.0.0 |
+      | tool-a@next   |
+
+  Scenario: the library returns a fail-loud error with a non-zero code
+    Given a local install "multi" at version "1.0.0" declaring bins "x" and "y"
+    When a Node program calls runPackage("multi@^1.0.0")
+    Then it returns kind "error" with code 1
+    When it calls runPackage("tool-a", { roots: [""] })
+    Then it returns kind "error" with code 1
 
   # ── Fail-loud ──
 
@@ -230,3 +369,7 @@ Feature: upx — the local-first package runner
     Then the exit code is 0
     And stdout contains "--local-only"
     And stdout contains "127"
+
+  Scenario: --help documents --root
+    When I run "upx --help"
+    Then stdout contains "--root <dir>"

@@ -309,6 +309,13 @@ test('a package that declares no bin fails loud', () => {
 	expect(result.stderr).toContain('nobin')
 })
 
+test('a bin without its execute bit runs through the interpreter its shebang names', () => {
+	fs.chmodSync(path.join(localNodeModules(), 'tool-a', 'bin.js'), 0o644)
+	const result = run(['tool-a@^1.0.0', 'build', '--flag'], { LOCAL_BIN_EXIT_CODE: '3' })
+	expect(result.stdout).toBe('TOOL-A-LOCAL build --flag\n')
+	expect(result.status).toBe(3)
+})
+
 // ── Scoped packages ──
 
 test('a scoped package resolves on the last @ and runs locally', () => {
@@ -415,4 +422,223 @@ process.exit(99)
 test("a --local-only after the package spec is forwarded to the child, not treated as upx's flag", () => {
 	const result = run(['tool-a@^1.0.0', '--local-only'])
 	expect(result.stdout).toContain('TOOL-A-LOCAL --local-only')
+})
+
+test("--local-only turns off npm's own update check, so the global lookup makes no registry request", () => {
+	const envFile = path.join(tmpDir, 'npm-env')
+	writeShimOnPath(
+		'npm',
+		`import { writeFileSync } from 'node:fs'
+writeFileSync(process.env.NPM_ENV_FILE, String(process.env.npm_config_update_notifier))
+process.stdout.write(process.env.FAKE_GLOBAL_ROOT + '\\n')
+`,
+	)
+	const result = run(['--local-only', 'cowsay@^1'], { NPM_ENV_FILE: envFile })
+	expect(result.status).toBe(127)
+	expect(fs.readFileSync(envFile, 'utf8')).toBe('false')
+})
+
+// ── --root ──
+
+function pluginDir(): string {
+	return path.join(tmpDir, 'plugins', 'acme', '1.4.0')
+}
+
+/** A plugin folder that is the package itself, under a folder name that says nothing about it. */
+function writePlugin(version: string, marker = 'TOOL-P-PLUGIN', name = 'tool-p'): string {
+	writeExecutable(path.join(pluginDir(), 'bin.js'), markerScript(marker))
+	fs.writeFileSync(path.join(pluginDir(), 'package.json'), JSON.stringify({ name, version, bin: 'bin.js' }))
+	return pluginDir()
+}
+
+test('--root runs the copy in a folder that is the package', () => {
+	const result = run(['--root', writePlugin('1.4.0'), 'tool-p@^1.0.0', 'build'])
+	expect(result.stdout).toBe('TOOL-P-PLUGIN build\n')
+	expect(result.status).toBe(0)
+})
+
+test.each(['tool-p', '@acme/tool-p'])('--root runs the copy in a folder that contains %s', (pkg) => {
+	const root = path.join(tmpDir, 'holds')
+	writeStringBinInstall(root, pkg, '1.4.0', 'HELD')
+	const result = run([`--root=${root}`, `${pkg}@^1.0.0`, 'build'])
+	expect(result.stdout).toBe('HELD build\n')
+})
+
+test('--root skips a copy whose version does not satisfy the range', () => {
+	const result = run(['--root', writePlugin('1.4.0'), 'tool-p@^2.0.0'])
+	expect(result.stdout).toContain('NPX-SHIM tool-p@^2.0.0')
+	expect(result.stdout).not.toContain('TOOL-P-PLUGIN')
+})
+
+test('--root skips a folder that holds a different package, or does not exist', () => {
+	const other = writePlugin('1.4.0', 'OTHER', 'other')
+	const result = run(['--local-only', '--root', other, '--root', path.join(tmpDir, 'absent'), 'tool-p@^1.0.0'])
+	expect(result.status).toBe(127)
+	expect(result.stdout).toBe('')
+})
+
+test('a local or global install is preferred over one in an extra root', () => {
+	const root = path.join(tmpDir, 'holds')
+	writeStringBinInstall(root, 'tool-a', '1.9.0', 'ROOT')
+	writeStringBinInstall(root, 'tool-b', '1.9.0', 'ROOT')
+	writeStringBinInstall(globalDir, 'tool-b', '1.4.0', 'TOOL-B-GLOBAL')
+	expect(run(['--root', root, 'tool-a@^1.0.0']).stdout).toContain('TOOL-A-LOCAL')
+	expect(run(['--root', root, 'tool-b@^1.0.0']).stdout).toContain('TOOL-B-GLOBAL')
+})
+
+test('--root with no folder fails loud', () => {
+	const result = run(['--root', '--local-only', 'tool-a'])
+	expect(result.status).toBe(1)
+	expect(result.stderr).toContain('error: --root needs a folder')
+})
+
+test('--help documents --root', () => {
+	expect(run(['--help']).stdout).toContain('--root <dir>')
+})
+
+// ── broken copies ──
+
+function breakBin(nodeModulesDir: string, pkg: string): void {
+	fs.rmSync(path.join(pkgDirIn(nodeModulesDir, pkg), 'bin.js'))
+}
+
+test('a copy whose bin file is missing is skipped with one line, and the next copy runs', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	writeStringBinInstall(globalDir, 'tool-a', '1.9.0', 'TOOL-A-GLOBAL')
+	const result = run(['tool-a@^1.0.0', 'build'])
+	expect(result.stdout).toBe('TOOL-A-GLOBAL build\n')
+	expect(result.stderr).toMatch(/^upx: skipped tool-a@1\.2\.3 in .*tool-a, its bin file is missing\n$/)
+	expect(result.status).toBe(0)
+})
+
+test('broken global and extra-root copies are skipped too, then npx runs', () => {
+	const root = path.join(tmpDir, 'holds')
+	for (const dir of [globalDir, root]) {
+		writeStringBinInstall(dir, 'tool-b', '1.4.0', 'BROKEN')
+		breakBin(dir, 'tool-b')
+	}
+	const result = run(['--root', root, 'tool-b@^1.0.0', 'build'])
+	expect(result.stdout).toBe('NPX-SHIM tool-b@^1.0.0 build\n')
+	expect(result.stderr.match(/upx: skipped tool-b@1\.4\.0/g)).toHaveLength(2)
+	expect(result.stderr).toContain('using npx')
+})
+
+test('--local-only exits 127 when the only satisfying copy is broken', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	const result = run(['--local-only', 'tool-a@^1.0.0'])
+	expect(result.status).toBe(127)
+	expect(result.stdout).toBe('')
+	expect(result.stderr).toContain('upx: skipped tool-a@1.2.3')
+	expect(result.stderr).toContain('skipped npx (--local-only)')
+})
+
+test('a broken copy that does not satisfy the range is not mentioned', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	expect(run(['tool-a@^2.0.0']).stderr).not.toContain('skipped')
+})
+
+// ── library ──
+// A separate Node program imports the built package by its public name. Its PATH holds the `npm`
+// and `npx` shims and a `node` for their shebangs, and nothing else, so no `upx` can be on it.
+
+function runLibrary(call: string, input: unknown) {
+	const program = path.resolve('src/bin/library-caller.mjs')
+	const nodeDir = path.join(tmpDir, 'node-only')
+	if (!isWindows && !fs.existsSync(nodeDir)) {
+		fs.mkdirSync(nodeDir)
+		fs.symlinkSync(process.execPath, path.join(nodeDir, 'node'))
+	}
+	const env: NodeJS.ProcessEnv = { ...process.env, FAKE_GLOBAL_ROOT: globalDir }
+	// Windows names it `Path`; two spellings in one environment would leave the winner to chance.
+	for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key]
+	const node = isWindows ? path.dirname(process.execPath) : nodeDir
+	env.PATH = `${binDir}${path.delimiter}${node}`
+	for (const dir of env.PATH.split(path.delimiter)) {
+		expect(fs.readdirSync(dir).filter((name) => /^upx(\.|$)/i.test(name))).toEqual([])
+	}
+	const result = spawnSync(process.execPath, [program, call, JSON.stringify(input)], { cwd, encoding: 'utf8', env })
+	return { ...result, returned: JSON.parse(result.stderr) }
+}
+
+test('the library resolves and runs a bin with no upx on PATH', () => {
+	const dir = fs.realpathSync(path.join(localNodeModules(), 'tool-a'))
+	const resolved = runLibrary('resolvePackage', ['tool-a@^1.0.0']).returned
+	expect({ ...resolved, dir: fs.realpathSync(resolved.dir), bin: fs.realpathSync(resolved.bin) }).toEqual({
+		kind: 'installed',
+		pkg: 'tool-a',
+		version: '1.2.3',
+		dir,
+		bin: path.join(dir, 'bin.js'),
+	})
+
+	const ran = runLibrary('runPackage', ['tool-a@^1.0.0', { args: ['build', '--flag'] }])
+	expect(ran.stdout).toBe('TOOL-A-LOCAL build --flag\n')
+	expect(ran.returned).toEqual({ kind: 'exit', code: 0 })
+})
+
+test('the library runs the copy in an extra root when its version satisfies the range', () => {
+	const ran = runLibrary('runPackage', ['tool-p@^1.0.0', { roots: [writePlugin('1.4.0')] }])
+	expect(ran.stdout).toContain('TOOL-P-PLUGIN')
+	expect(ran.returned).toEqual({ kind: 'exit', code: 0 })
+})
+
+test('the library runs the copy in an extra root that contains the package', () => {
+	const root = path.join(tmpDir, 'holds')
+	writeStringBinInstall(root, 'tool-p', '1.4.0', 'HELD')
+	expect(runLibrary('runPackage', ['tool-p@^1.0.0', { roots: [root] }]).stdout).toContain('HELD')
+})
+
+test('the library skips the copy in an extra root when its version does not satisfy the range', () => {
+	const ran = runLibrary('resolvePackage', ['tool-p@^2.0.0', { roots: [writePlugin('1.4.0')] }])
+	expect(ran.returned).toEqual({ kind: 'missing', pkg: 'tool-p', range: '^2.0.0' })
+})
+
+test('the library falls back to npx on a miss, and returns the notice instead of printing it', () => {
+	const ran = runLibrary('runPackage', ['cowsay@^1.0.0', { args: ['hi'] }])
+	expect(ran.stdout).toBe('NPX-SHIM cowsay@^1.0.0 hi\n')
+	expect(ran.returned).toEqual({
+		kind: 'exit',
+		code: 0,
+		notice: 'upx: no installed cowsay satisfies "^1.0.0", using npx',
+	})
+})
+
+test.each(['cowsay@^1.0.0', 'tool-a@next'])(
+	'a localOnly library miss on %s is 127, with no registry request',
+	(spec) => {
+		// npx is never started, and the one npm call that is made has npm's own update check turned off.
+		writeShimOnPath('npx', `process.stdout.write('NPX-SHIM')\n`)
+		writeShimOnPath(
+			'npm',
+			`const quiet = process.env.npm_config_update_notifier === 'false'
+process.stdout.write(process.argv.slice(2).join(' ') === 'root -g' && quiet ? process.env.FAKE_GLOBAL_ROOT : '')
+if (!quiet) process.stderr.write('npm may contact the registry')
+`,
+		)
+		const ran = runLibrary('runPackage', [spec, { localOnly: true }])
+		expect(ran.returned).toMatchObject({ kind: 'exit', code: 127 })
+		expect(ran.stdout).toBe('')
+	},
+)
+
+test('the library returns a fail-loud error with a non-zero code', () => {
+	writeMultiBinInstall(localNodeModules(), 'multi', '1.0.0', [{ name: 'x' }, { name: 'y' }])
+	expect(runLibrary('runPackage', ['multi@^1.0.0', { roots: [] }]).returned).toMatchObject({ kind: 'error', code: 1 })
+	expect(runLibrary('runPackage', ['tool-a', { roots: [''] }]).returned).toMatchObject({ kind: 'error', code: 1 })
+})
+
+test('the library skips a broken copy, and returns the line instead of printing it', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	const roots = [path.join(tmpDir, 'holds')]
+	writeStringBinInstall(roots[0]!, 'tool-a', '1.4.0', 'HELD')
+	const notice = expect.stringMatching(/^upx: skipped tool-a@1\.2\.3 in .*tool-a, its bin file is missing$/)
+	const ran = runLibrary('runPackage', ['tool-a@^1.0.0', { roots }])
+	expect(ran.stdout).toContain('HELD')
+	expect(ran.returned).toEqual({ kind: 'exit', code: 0, notice })
+	expect(runLibrary('resolvePackage', ['tool-a@^1.0.0', { roots }]).returned).toMatchObject({
+		version: '1.4.0',
+		notice,
+	})
+	expect(runLibrary('resolvePackage', ['tool-a@^1.0.0']).returned).toMatchObject({ kind: 'missing', notice })
+	expect(runLibrary('runPackage', ['tool-a@^1.0.0', { localOnly: true }]).returned).toMatchObject({ code: 127 })
 })

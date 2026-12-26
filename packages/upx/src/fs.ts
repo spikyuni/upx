@@ -5,11 +5,13 @@ import type { Install, RunFs } from './run.js'
 
 const isWindows = process.platform === 'win32'
 
-function readInstall(dir: string): Install | undefined {
+/** Reads the install in `dir`. With `name`, the `package.json` must carry that name. */
+function readInstall(dir: string, name?: string): Install | undefined {
 	try {
 		const raw = fsNode.readFileSync(path.join(dir, 'package.json'), 'utf8')
-		const pkg = JSON.parse(raw) as { version?: string; bin?: string | Record<string, string> }
+		const pkg = JSON.parse(raw) as { name?: string; version?: string; bin?: Install['bin'] }
 		if (typeof pkg.version !== 'string') return undefined
+		if (name !== undefined && pkg.name !== name) return undefined
 		return { dir, version: pkg.version, bin: pkg.bin }
 	} catch {
 		return undefined
@@ -50,7 +52,8 @@ export function findLocalInstalls(pkg: string, cwd: string): Install[] {
 //
 // POSIX spawns a file and the kernel honours its `#!` line. Windows has neither: a script is not
 // a program there, and `npm`/`npx` are `.cmd` shims only `cmd.exe` can interpret. The helpers
-// below are the whole of that difference; every one of them is skipped outright on POSIX.
+// below are the whole of that difference; POSIX uses only the `#!` reader, for a bin that lacks its
+// execute bit.
 
 /** cmd.exe metacharacters — `^` above all, which is in every caret range `upx` forwards. */
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g
@@ -128,10 +131,10 @@ function readShebang(file: string): string[] | undefined {
 }
 
 /** Windows never honours a `#!` line, so a package's JavaScript bin cannot be spawned as a
- *  program. `upx` reads the shebang and spawns the interpreter it names itself — `node`, however
- *  the shebang spells it, becomes the Node already running, so the child needs nothing on `PATH`.
- *  A bin with no shebang is already a real executable and is spawned as it stands. */
-function windowsBinCommand(binPath: string): [string, string[]] {
+ *  program; nor can a POSIX bin without its execute bit. `upx` reads the shebang and spawns the
+ *  interpreter it names itself — `node`, however the shebang spells it, becomes the Node already
+ *  running, so the child needs nothing on `PATH`. A bin with no shebang is spawned as it stands. */
+function shebangCommand(binPath: string): [string, string[]] {
 	const shebang = readShebang(binPath)
 	if (!shebang) return [binPath, []]
 
@@ -148,18 +151,26 @@ function windowsBinCommand(binPath: string): [string, string[]] {
 }
 
 /** `npm root -g` costs a full npm start-up, so it runs only after every local install is ruled
- *  out (see `selectInstall`). On Windows `npm` is a `.cmd` shim and has to go through cmd.exe. */
+ *  out (see `selectInstall`). On Windows `npm` is a `.cmd` shim and has to go through cmd.exe.
+ *
+ *  Any npm command may ask the registry whether npm itself is out of date. A lookup of a folder
+ *  must not reach the network, least of all under `--local-only`, so that check is turned off. */
 function globalRoot(): string | undefined {
+	const env = { ...process.env, npm_config_update_notifier: 'false' }
 	try {
 		let result: { stdout?: string }
 		if (!isWindows) {
-			result = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' })
+			result = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', env })
 		} else {
 			const npm = findOnWindowsPath('npm')
 			if (!npm) return undefined
 			result = isBatchFile(npm)
-				? spawnSync(comSpec(), cmdArgv(npm, ['root', '-g']), { encoding: 'utf8', windowsVerbatimArguments: true })
-				: spawnSync(npm, ['root', '-g'], { encoding: 'utf8' })
+				? spawnSync(comSpec(), cmdArgv(npm, ['root', '-g']), {
+						encoding: 'utf8',
+						env,
+						windowsVerbatimArguments: true,
+					})
+				: spawnSync(npm, ['root', '-g'], { encoding: 'utf8', env })
 		}
 		const out = result.stdout?.trim()
 		return out ? out : undefined
@@ -174,16 +185,36 @@ export function findGlobalInstall(pkg: string): Install | undefined {
 	return readInstall(packageDirIn(root, pkg))
 }
 
+/** Looks in each extra root for `pkg`: the root itself, then `<root>/<pkg>`. A root is any folder a
+ *  caller names, not a `node_modules` npm laid out, so the folder's name proves nothing and the
+ *  `package.json` name has to match. A root that does not exist holds no install. */
+export function findRootInstalls(pkg: string, roots: string[]): Install[] {
+	return roots
+		.map((root) => path.resolve(root))
+		.flatMap((root) => [readInstall(root, pkg), readInstall(packageDirIn(root, pkg), pkg)])
+		.filter((install) => install !== undefined)
+}
+
+export function hasBin(binPath: string): boolean {
+	return fsNode.statSync(binPath, { throwIfNoEntry: false })?.isFile() ?? false
+}
+
 export function spawnBin(binPath: string, args: string[]): number {
 	if (isWindows) {
-		const [command, prefix] = windowsBinCommand(binPath)
+		const [command, prefix] = shebangCommand(binPath)
 		const spawnArgs = command === binPath ? args : [...prefix, binPath, ...args]
 		if (isBatchFile(command)) return spawnThroughCmd(command, spawnArgs)
 		const result = spawnSync(command, spawnArgs, { stdio: 'inherit' })
 		if (result.error) throw result.error
 		return result.status ?? 1
 	}
-	const result = spawnSync(binPath, args, { stdio: 'inherit' })
+	let result = spawnSync(binPath, args, { stdio: 'inherit' })
+	// npm sets the execute bit when it links a bin. A copy npm did not install may lack it, and
+	// nothing has run yet when the spawn is refused, so running the interpreter is a safe retry.
+	if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'EACCES') {
+		const [command, prefix] = shebangCommand(binPath)
+		if (command !== binPath) result = spawnSync(command, [...prefix, binPath, ...args], { stdio: 'inherit' })
+	}
 	if (result.error) throw result.error
 	return result.status ?? 1
 }
@@ -206,6 +237,8 @@ export function realRunFs(): RunFs {
 	return {
 		findLocalInstalls: (pkg) => findLocalInstalls(pkg, process.cwd()),
 		findGlobalInstall,
+		findRootInstalls,
+		hasBin,
 		spawnBin,
 		spawnNpx,
 	}
