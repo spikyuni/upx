@@ -416,3 +416,17 @@ test("a --local-only after the package spec is forwarded to the child, not treat
 	const result = run(['tool-a@^1.0.0', '--local-only'])
 	expect(result.stdout).toContain('TOOL-A-LOCAL --local-only')
 })
+
+test("--local-only turns off npm's own update check, so the global lookup makes no registry request", () => {
+	const envFile = path.join(tmpDir, 'npm-env')
+	writeShimOnPath(
+		'npm',
+		`import { writeFileSync } from 'node:fs'
+writeFileSync(process.env.NPM_ENV_FILE, String(process.env.npm_config_update_notifier))
+process.stdout.write(process.env.FAKE_GLOBAL_ROOT + '\\n')
+`,
+	)
+	const result = run(['--local-only', 'cowsay@^1'], { NPM_ENV_FILE: envFile })
+	expect(result.status).toBe(127)
+	expect(fs.readFileSync(envFile, 'utf8')).toBe('false')
+})

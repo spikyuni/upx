@@ -39,7 +39,8 @@ How `upx` turns `<pkg>@<range>` into a running binary:
 3. **Search local, then global.** *Local* = walk `node_modules` directories from the current working
    directory up through its ancestors; the **nearest** install whose `package.json` version satisfies
    the range wins. *Global* = the package under `npm root -g`, used only when no local install
-   satisfies. Order: nearest-local → global → npx fallback.
+   satisfies. That lookup turns off npm's own update check, so finding the folder never contacts the
+   registry. Order: nearest-local → global → npx fallback.
 4. **Resolve the bin.** From the chosen install's `package.json` `bin`: a **string** bin, an **object**
    whose key equals the package's unscoped name, or a **single-entry** object → that binary. An object
    with **multiple** bins and **no** key matching the package name — or a package with **no** `bin`
@@ -121,5 +122,5 @@ Every scenario in [`run.feature`](./run.feature) maps to one of these behaviors:
 | **scoped packages** | `@scope/pkg@range` parses on the last `@` and resolves |
 | **argument boundary** | flag after the spec → child; unknown flag before the spec → fail loud |
 | **fail-loud** | missing / unparseable spec exits non-zero with an `error:` structured message |
-| **`--local-only`** | hit runs local/global exactly as default; miss exits 127 with a `skipped npx (--local-only)` notice and never invokes npx; a dist-tag under it is always a miss; a `--local-only` after the spec is forwarded to the child |
+| **`--local-only`** | hit runs local/global exactly as default; miss exits 127 with a `skipped npx (--local-only)` notice and never invokes npx; a dist-tag under it is always a miss; the global lookup makes no registry request; a `--local-only` after the spec is forwarded to the child |
 | **`--help`** | `Usage: upx` synopsis, the `<pkg>@<range>` form, the npx-fallback note |

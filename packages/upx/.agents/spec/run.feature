@@ -199,6 +199,13 @@ Feature: upx — the local-first package runner
     And stderr does not contain "satisfies"
     And npx is never invoked
 
+  Scenario: the global lookup under --local-only makes no registry request
+    # npm itself may ask the registry whether npm is out of date, on any command
+    Given a shim "npm" that records its "npm_config_update_notifier" setting
+    When I run "upx --local-only cowsay@^1"
+    Then the exit code is 127
+    And the recorded setting is "false"
+
   Scenario: a --local-only after the package spec is forwarded to the child
     When I run "upx tool-a@^1.0.0 --local-only"
     Then stdout contains "TOOL-A-LOCAL --local-only"

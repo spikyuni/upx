@@ -148,18 +148,26 @@ function windowsBinCommand(binPath: string): [string, string[]] {
 }
 
 /** `npm root -g` costs a full npm start-up, so it runs only after every local install is ruled
- *  out (see `selectInstall`). On Windows `npm` is a `.cmd` shim and has to go through cmd.exe. */
+ *  out (see `selectInstall`). On Windows `npm` is a `.cmd` shim and has to go through cmd.exe.
+ *
+ *  Any npm command may ask the registry whether npm itself is out of date. A lookup of a folder
+ *  must not reach the network, least of all under `--local-only`, so that check is turned off. */
 function globalRoot(): string | undefined {
+	const env = { ...process.env, npm_config_update_notifier: 'false' }
 	try {
 		let result: { stdout?: string }
 		if (!isWindows) {
-			result = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' })
+			result = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', env })
 		} else {
 			const npm = findOnWindowsPath('npm')
 			if (!npm) return undefined
 			result = isBatchFile(npm)
-				? spawnSync(comSpec(), cmdArgv(npm, ['root', '-g']), { encoding: 'utf8', windowsVerbatimArguments: true })
-				: spawnSync(npm, ['root', '-g'], { encoding: 'utf8' })
+				? spawnSync(comSpec(), cmdArgv(npm, ['root', '-g']), {
+						encoding: 'utf8',
+						env,
+						windowsVerbatimArguments: true,
+					})
+				: spawnSync(npm, ['root', '-g'], { encoding: 'utf8', env })
 		}
 		const out = result.stdout?.trim()
 		return out ? out : undefined
