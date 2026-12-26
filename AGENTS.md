@@ -15,8 +15,9 @@ spec.
 
 ## Constraints specific to this package
 
-- **Keep the dependency list tiny.** `semver` is the only runtime dependency. `upx` exists to be
-  faster than `npx`, and every dependency is paid on every invocation.
+- **Ship no runtime dependency.** `upx` exists to be faster than `npx`, and every file is loaded on
+  every invocation. `semver` is a devDependency that the build bundles; its license is in
+  `packages/upx/THIRD-PARTY-LICENSES.md`. An update of it reaches users only with a changeset.
 - **Do not introduce an argument-parsing library.** `src/cli.ts` is hand-rolled on purpose; a parser's
   require cost lands on cold start.
 - **`upx` is a transparent exec wrapper.** It must never wrap, buffer, prefix, or reformat the child's
