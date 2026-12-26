@@ -18,6 +18,8 @@ export interface RunFs {
 	findGlobalInstall(pkg: string): Install | undefined
 	/** Installs of `pkg` in the caller's extra roots, in the order the roots were given. */
 	findRootInstalls(pkg: string, roots: string[]): Install[]
+	/** Whether `binPath` is a file. A copy that was never built declares a bin it does not hold. */
+	hasBin(binPath: string): boolean
 	/** Spawns `binPath` with `args`, inheriting stdio; returns the child's exit code. */
 	spawnBin(binPath: string, args: string[]): number
 	/** Spawns `npx` with `args` (the package spec first, then the child args), inheriting stdio;
@@ -82,19 +84,22 @@ export function isSemverRange(range: string): boolean {
  *  `getGlobalInstall` is a **thunk, called at most once and only after every local install has been
  *  ruled out**. Locating the global root shells out to `npm root -g`, which costs a full npm
  *  start-up (~75ms — comparable to everything else `upx` does put together), so a local hit must
- *  never pay for it. `getRootInstalls` is lazy too, and called only after the global miss. */
+ *  never pay for it. `getRootInstalls` is lazy too, and called only after the global miss.
+ *
+ *  `isUsable` is asked only about an install that satisfies; the search passes over one it rejects. */
 export function selectInstall(
 	range: string,
 	locals: Install[],
 	getGlobalInstall: () => Install | undefined,
 	getRootInstalls: () => Install[] = () => [],
+	isUsable: (install: Install) => boolean = () => true,
 ): Install | undefined {
-	for (const install of locals) {
-		if (semver.satisfies(install.version, range)) return install
-	}
+	const matches = (install: Install) => semver.satisfies(install.version, range) && isUsable(install)
+	const local = locals.find(matches)
+	if (local) return local
 	const globalInstall = getGlobalInstall()
-	if (globalInstall && semver.satisfies(globalInstall.version, range)) return globalInstall
-	return getRootInstalls().find((install) => semver.satisfies(install.version, range))
+	if (globalInstall && matches(globalInstall)) return globalInstall
+	return getRootInstalls().find(matches)
 }
 
 export type ResolveBinResult = { ok: true; bin: string } | { ok: false; error: string }
@@ -204,6 +209,12 @@ export function localOnlyDistTagNotice(pkg: string, tag: string): string {
 	return `upx: no installed ${pkg}; "${tag}" is a dist-tag, skipped npx (--local-only)`
 }
 
+/** The line for a copy that satisfies the range but cannot run. Names its folder, since that is what
+ *  a user has to repair or remove. */
+export function brokenCopyNotice(pkg: string, install: Install): string {
+	return `upx: skipped ${pkg}@${install.version} in ${install.dir}, its bin file is missing`
+}
+
 export const HELP_TEXT = `Usage: upx [--local-only] [--root <dir>]… <pkg>@<range> [args…]
 
 Runs a package's CLI from a local or global install matching <range>, falling
@@ -222,13 +233,14 @@ Example:
 
 export type RunOutcome =
 	| { kind: 'help'; text: string }
-	| { kind: 'error'; message: string }
+	| { kind: 'error'; message: string; notice?: string }
 	| { kind: 'exit'; code: number; notice?: string }
 
+/** `notice` holds one line for each broken copy the search skipped. */
 export type SpecResolution =
-	| { kind: 'installed'; pkg: string; version: string; dir: string; bin: string }
-	| { kind: 'missing'; pkg: string; range: string; bare: boolean; distTag: boolean }
-	| { kind: 'error'; message: string }
+	| { kind: 'installed'; pkg: string; version: string; dir: string; bin: string; notice?: string }
+	| { kind: 'missing'; pkg: string; range: string; bare: boolean; distTag: boolean; notice?: string }
+	| { kind: 'error'; message: string; notice?: string }
 
 /** Finds the installed copy a spec names, per the Resolution algorithm in the spec: parse →
  *  classify the range → search local, global, then the extra roots → resolve the bin. */
@@ -241,18 +253,29 @@ export function resolveSpec(spec: string, roots: string[], fs: RunFs): SpecResol
 	const { pkg, range, bare } = specResult.spec
 	if (!isSemverRange(range)) return { kind: 'missing', pkg, range, bare, distTag: true }
 
+	// A set, because an extra root may name a folder already searched.
+	const skipped = new Set<string>()
+	const isUsable = (install: Install): boolean => {
+		const binResult = resolveBinPath(pkg, install.bin)
+		// An ambiguous or undeclared bin is not a broken copy: it is selected, then fails loud below.
+		if (!binResult.ok || fs.hasBin(path.join(install.dir, binResult.bin))) return true
+		skipped.add(brokenCopyNotice(pkg, install))
+		return false
+	}
 	const install = selectInstall(
 		range,
 		fs.findLocalInstalls(pkg),
 		() => fs.findGlobalInstall(pkg),
 		() => (roots.length > 0 ? fs.findRootInstalls(pkg, roots) : []),
+		isUsable,
 	)
-	if (!install) return { kind: 'missing', pkg, range, bare, distTag: false }
+	const notice = skipped.size > 0 ? [...skipped].join('\n') : undefined
+	if (!install) return { kind: 'missing', pkg, range, bare, distTag: false, notice }
 
 	const binResult = resolveBinPath(pkg, install.bin)
-	if (!binResult.ok) return { kind: 'error', message: binResult.error }
+	if (!binResult.ok) return { kind: 'error', message: binResult.error, notice }
 	const { version, dir } = install
-	return { kind: 'installed', pkg, version, dir, bin: path.join(dir, binResult.bin) }
+	return { kind: 'installed', pkg, version, dir, bin: path.join(dir, binResult.bin), notice }
 }
 
 export interface RunSpecOptions {
@@ -269,16 +292,18 @@ export function runSpec(
 ): Exclude<RunOutcome, { kind: 'help' }> {
 	const found = resolveSpec(spec, roots, fs)
 	if (found.kind === 'error') return found
-	if (found.kind === 'installed') return { kind: 'exit', code: fs.spawnBin(found.bin, args) }
+	if (found.kind === 'installed') return { kind: 'exit', code: fs.spawnBin(found.bin, args), notice: found.notice }
 
 	const { pkg, range, bare, distTag } = found
+	const withSkipped = (miss: string) => (found.notice ? `${found.notice}\n${miss}` : miss)
 	if (localOnly) {
 		const notice = distTag ? localOnlyDistTagNotice(pkg, range) : localOnlyMissNotice(pkg, range)
-		return { kind: 'exit', code: 127, notice }
+		return { kind: 'exit', code: 127, notice: withSkipped(notice) }
 	}
 
 	const code = fs.spawnNpx([bare ? pkg : `${pkg}@${range}`, ...args])
-	return { kind: 'exit', code, notice: distTag ? distTagNotice(pkg, range) : fallbackNotice(pkg, range) }
+	const notice = distTag ? distTagNotice(pkg, range) : fallbackNotice(pkg, range)
+	return { kind: 'exit', code, notice: withSkipped(notice) }
 }
 
 /** Runs `argv` (everything after `upx`). */

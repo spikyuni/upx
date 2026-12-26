@@ -259,6 +259,43 @@ Feature: upx — the local-first package runner
     Then the exit code is 1
     And stderr contains "error: --root needs a folder"
 
+  # ── Broken copies ──
+
+  Scenario: a copy whose bin file is missing is skipped with one line, and the next copy runs
+    Given the bin file of the local "tool-a" is missing
+    And a global install "tool-a" at version "1.9.0" whose bin prints "TOOL-A-GLOBAL <args>"
+    When I run "upx tool-a@^1.0.0 build"
+    Then stdout contains "TOOL-A-GLOBAL build"
+    And stderr is one line that contains "upx: skipped tool-a@1.2.3" and "its bin file is missing"
+    And the exit code is 0
+
+  Scenario: broken global and extra-root copies are skipped too, then npx runs
+    Given a global install "tool-b" at version "1.4.0" whose bin file is missing
+    And a folder "holds" with "tool-b" at version "1.4.0" whose bin file is missing
+    When I run "upx --root holds tool-b@^1.0.0 build"
+    Then stdout contains "NPX-SHIM tool-b@^1.0.0 build"
+    And stderr contains "upx: skipped tool-b@1.4.0" twice
+
+  Scenario: --local-only exits 127 when the only satisfying copy is broken
+    Given the bin file of the local "tool-a" is missing
+    When I run "upx --local-only tool-a@^1.0.0"
+    Then the exit code is 127
+    And stderr contains "upx: skipped tool-a@1.2.3"
+    And stderr contains "skipped npx (--local-only)"
+
+  Scenario: a broken copy that does not satisfy the range is not mentioned
+    Given the bin file of the local "tool-a" is missing
+    When I run "upx tool-a@^2.0.0"
+    Then stderr does not contain "skipped"
+
+  Scenario: the library skips a broken copy, and returns the line instead of printing it
+    Given the bin file of the local "tool-a" is missing
+    And a folder "holds" with "tool-a" at version "1.4.0" whose bin prints "HELD"
+    When a Node program calls runPackage("tool-a@^1.0.0", { roots: ["holds"] })
+    Then stdout contains "HELD"
+    And the returned notice contains "upx: skipped tool-a@1.2.3"
+    And the library prints nothing
+
   # ── Library ──
 
   Scenario: the library resolves and runs a bin with no upx on PATH

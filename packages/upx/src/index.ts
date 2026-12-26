@@ -14,25 +14,27 @@ export interface RunOptions extends ResolveOptions {
 	localOnly?: boolean
 }
 
+/** `notice` holds one line for each copy that was skipped because its bin file is missing. */
 export type Resolution =
 	/** An installed copy satisfies the range. `dir` is its folder and `bin` its executable file. */
-	| { kind: 'installed'; pkg: string; version: string; dir: string; bin: string }
+	| { kind: 'installed'; pkg: string; version: string; dir: string; bin: string; notice?: string }
 	/** Nothing installed matches. Always the result for a dist-tag, which only a registry can resolve. */
-	| { kind: 'missing'; pkg: string; range: string }
+	| { kind: 'missing'; pkg: string; range: string; notice?: string }
 	/** The spec is malformed, or the package does not say which bin to run. */
-	| { kind: 'error'; message: string }
+	| { kind: 'error'; message: string; notice?: string }
 
 export type RunResult =
-	/** `code` is the child's exit code, or 127 for a `localOnly` miss. `notice` is the line the CLI
-	 *  prints on stderr when no installed copy matched. */
+	/** `code` is the child's exit code, or 127 for a `localOnly` miss. `notice` is what the CLI
+	 *  prints on stderr: a line for each broken copy skipped, and one when no installed copy matched. */
 	| { kind: 'exit'; code: number; notice?: string }
 	/** Nothing ran. */
-	| { kind: 'error'; code: 1; message: string }
+	| { kind: 'error'; code: 1; message: string; notice?: string }
 
 /** Finds the installed copy that `upx <spec>` would run, without running anything. */
 export function resolvePackage(spec: string, options: ResolveOptions = {}): Resolution {
 	const found = resolveSpec(spec, options.roots ?? [], realRunFs())
-	return found.kind === 'missing' ? { kind: 'missing', pkg: found.pkg, range: found.range } : found
+	if (found.kind !== 'missing') return found
+	return { kind: 'missing', pkg: found.pkg, range: found.range, notice: found.notice }
 }
 
 /** Runs `spec` as the `upx` command would, and returns when the child exits. The child inherits
@@ -41,5 +43,5 @@ export function resolvePackage(spec: string, options: ResolveOptions = {}): Reso
 export function runPackage(spec: string, options: RunOptions = {}): RunResult {
 	const { args = [], roots = [], localOnly = false } = options
 	const outcome = runSpec(spec, { args, roots, localOnly }, realRunFs())
-	return outcome.kind === 'error' ? { kind: 'error', code: 1, message: outcome.message } : outcome
+	return outcome.kind === 'error' ? { ...outcome, code: 1 } : outcome
 }

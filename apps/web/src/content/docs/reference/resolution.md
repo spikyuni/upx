@@ -43,6 +43,9 @@ for it.
 folder is the package itself, or holds it at `<dir>/<pkg>`; either way the `package.json` name must
 equal the package's. A folder that does not exist is skipped.
 
+**Broken copies** — a copy that satisfies the range but whose bin file is missing is skipped in any of
+these places, with one line on stderr that names it.
+
 Order: nearest-local → global → extra folders → `npx` fallback.
 
 ### 4. Resolve the bin

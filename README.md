@@ -45,6 +45,7 @@ caller pinned to that major.
    cannot be matched against an installed `package.json`, so it goes straight to `npx`.
 3. **Search** `node_modules` from the current directory up through its ancestors — nearest wins —
    then the package under `npm root -g`, then any [extra folders](#extra-folders) you name.
+   A copy whose bin file is missing is skipped, with a line on stderr that names it.
 4. **Resolve the bin** from `package.json`: a string `bin`, an object entry keyed by the package's
    unscoped name, or a single-entry object. Anything ambiguous is a **fail-loud** error; `upx` never
    guesses which binary to run.
@@ -102,13 +103,13 @@ process.exitCode = result.code
 
 | Function | Returns |
 | --- | --- |
-| `resolvePackage(spec, { roots })` | `{ kind: 'installed', pkg, version, dir, bin }`, `{ kind: 'missing', pkg, range }`, or `{ kind: 'error', message }`. Runs nothing. |
-| `runPackage(spec, { args, roots, localOnly })` | `{ kind: 'exit', code, notice? }`, or `{ kind: 'error', code: 1, message }` when the spec or the package's bin is unusable. |
+| `resolvePackage(spec, { roots })` | `{ kind: 'installed', pkg, version, dir, bin, notice? }`, `{ kind: 'missing', pkg, range, notice? }`, or `{ kind: 'error', message, notice? }`. Runs nothing. |
+| `runPackage(spec, { args, roots, localOnly })` | `{ kind: 'exit', code, notice? }`, or `{ kind: 'error', code: 1, message, notice? }` when the spec or the package's bin is unusable. |
 
 Every option is optional. Both functions resolve as the command does, and both are synchronous:
 `runPackage` returns when the child exits, and the child inherits your program's stdio. With
-`localOnly`, a miss is code **127**. The library prints nothing itself; `notice` is the line the command
-would print on a miss. `runPackage` throws only when the operating system cannot start the child.
+`localOnly`, a miss is code **127**. The library prints nothing itself; `notice` is what the command
+would print: a line for each broken copy it skipped, and one on a miss. `runPackage` throws only when the operating system cannot start the child.
 
 ## When not to use it
 

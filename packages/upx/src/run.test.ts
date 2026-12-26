@@ -330,6 +330,7 @@ function fakeRunFs(
 		findLocalInstalls: () => [],
 		findGlobalInstall: () => undefined,
 		findRootInstalls: () => [],
+		hasBin: () => true,
 		spawnBin: (binPath, args) => {
 			spawnBinCalls.push([binPath, args])
 			return 0
@@ -390,6 +391,24 @@ describe('runUpx', () => {
 		})
 		const outcome = runUpx(['tool-a@^1.0.0'], fs)
 		expect(outcome).toEqual({ kind: 'exit', code: 3 })
+	})
+
+	it('skips a copy with no bin file in each place, and names every one', () => {
+		const copy = (dir: string): Install => ({ dir, version: '1.0.0', bin: 'bin.js' })
+		const fs = fakeRunFs({
+			findLocalInstalls: () => [copy('/local')],
+			findGlobalInstall: () => copy('/global'),
+			findRootInstalls: () => [copy('/root-1'), copy('/root-2')],
+			hasBin: (binPath) => binPath === path.join('/root-2', 'bin.js'),
+		})
+		expect(runUpx(['--root', 'r', 'tool-a@^1.0.0'], fs)).toEqual({
+			kind: 'exit',
+			code: 0,
+			notice: ['/local', '/global', '/root-1']
+				.map((dir) => `upx: skipped tool-a@1.0.0 in ${dir}, its bin file is missing`)
+				.join('\n'),
+		})
+		expect(fs.spawnBinCalls).toEqual([[path.join('/root-2', 'bin.js'), []]])
 	})
 
 	it('fails loud when bin resolution fails for a matched install', () => {

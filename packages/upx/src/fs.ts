@@ -195,6 +195,10 @@ export function findRootInstalls(pkg: string, roots: string[]): Install[] {
 		.filter((install) => install !== undefined)
 }
 
+export function hasBin(binPath: string): boolean {
+	return fsNode.statSync(binPath, { throwIfNoEntry: false })?.isFile() ?? false
+}
+
 export function spawnBin(binPath: string, args: string[]): number {
 	if (isWindows) {
 		const [command, prefix] = shebangCommand(binPath)
@@ -234,6 +238,7 @@ export function realRunFs(): RunFs {
 		findLocalInstalls: (pkg) => findLocalInstalls(pkg, process.cwd()),
 		findGlobalInstall,
 		findRootInstalls,
+		hasBin,
 		spawnBin,
 		spawnNpx,
 	}

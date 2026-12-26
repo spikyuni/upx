@@ -496,6 +496,47 @@ test('--help documents --root', () => {
 	expect(run(['--help']).stdout).toContain('--root <dir>')
 })
 
+// ── broken copies ──
+
+function breakBin(nodeModulesDir: string, pkg: string): void {
+	fs.rmSync(path.join(pkgDirIn(nodeModulesDir, pkg), 'bin.js'))
+}
+
+test('a copy whose bin file is missing is skipped with one line, and the next copy runs', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	writeStringBinInstall(globalDir, 'tool-a', '1.9.0', 'TOOL-A-GLOBAL')
+	const result = run(['tool-a@^1.0.0', 'build'])
+	expect(result.stdout).toBe('TOOL-A-GLOBAL build\n')
+	expect(result.stderr).toMatch(/^upx: skipped tool-a@1\.2\.3 in .*tool-a, its bin file is missing\n$/)
+	expect(result.status).toBe(0)
+})
+
+test('broken global and extra-root copies are skipped too, then npx runs', () => {
+	const root = path.join(tmpDir, 'holds')
+	for (const dir of [globalDir, root]) {
+		writeStringBinInstall(dir, 'tool-b', '1.4.0', 'BROKEN')
+		breakBin(dir, 'tool-b')
+	}
+	const result = run(['--root', root, 'tool-b@^1.0.0', 'build'])
+	expect(result.stdout).toBe('NPX-SHIM tool-b@^1.0.0 build\n')
+	expect(result.stderr.match(/upx: skipped tool-b@1\.4\.0/g)).toHaveLength(2)
+	expect(result.stderr).toContain('using npx')
+})
+
+test('--local-only exits 127 when the only satisfying copy is broken', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	const result = run(['--local-only', 'tool-a@^1.0.0'])
+	expect(result.status).toBe(127)
+	expect(result.stdout).toBe('')
+	expect(result.stderr).toContain('upx: skipped tool-a@1.2.3')
+	expect(result.stderr).toContain('skipped npx (--local-only)')
+})
+
+test('a broken copy that does not satisfy the range is not mentioned', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	expect(run(['tool-a@^2.0.0']).stderr).not.toContain('skipped')
+})
+
 // ── library ──
 // A separate Node program imports the built package by its public name. Its PATH holds the `npm`
 // and `npx` shims and a `node` for their shebangs, and nothing else, so no `upx` can be on it.
@@ -584,4 +625,20 @@ test('the library returns a fail-loud error with a non-zero code', () => {
 	writeMultiBinInstall(localNodeModules(), 'multi', '1.0.0', [{ name: 'x' }, { name: 'y' }])
 	expect(runLibrary('runPackage', ['multi@^1.0.0', { roots: [] }]).returned).toMatchObject({ kind: 'error', code: 1 })
 	expect(runLibrary('runPackage', ['tool-a', { roots: [''] }]).returned).toMatchObject({ kind: 'error', code: 1 })
+})
+
+test('the library skips a broken copy, and returns the line instead of printing it', () => {
+	breakBin(localNodeModules(), 'tool-a')
+	const roots = [path.join(tmpDir, 'holds')]
+	writeStringBinInstall(roots[0]!, 'tool-a', '1.4.0', 'HELD')
+	const notice = expect.stringMatching(/^upx: skipped tool-a@1\.2\.3 in .*tool-a, its bin file is missing$/)
+	const ran = runLibrary('runPackage', ['tool-a@^1.0.0', { roots }])
+	expect(ran.stdout).toContain('HELD')
+	expect(ran.returned).toEqual({ kind: 'exit', code: 0, notice })
+	expect(runLibrary('resolvePackage', ['tool-a@^1.0.0', { roots }]).returned).toMatchObject({
+		version: '1.4.0',
+		notice,
+	})
+	expect(runLibrary('resolvePackage', ['tool-a@^1.0.0']).returned).toMatchObject({ kind: 'missing', notice })
+	expect(runLibrary('runPackage', ['tool-a@^1.0.0', { localOnly: true }]).returned).toMatchObject({ code: 127 })
 })

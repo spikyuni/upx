@@ -46,6 +46,9 @@ How `upx` turns `<pkg>@<range>` into a running binary:
    folder name proves nothing: the copy's `package.json` **name must equal** `<pkg>`. A root that does
    not exist, or holds another package, is skipped. Order: nearest-local → global → extra roots → npx
    fallback.
+   A copy that satisfies the range but whose declared **bin file is missing**, as in a package that was
+   never built, is **skipped** wherever it is found: `upx` prints one line naming the copy, and the
+   search goes on.
 4. **Resolve the bin.** From the chosen install's `package.json` `bin`: a **string** bin, an **object**
    whose key equals the package's unscoped name, or a **single-entry** object → that binary. An object
    with **multiple** bins and **no** key matching the package name — or a package with **no** `bin`
@@ -89,6 +92,10 @@ How `upx` turns `<pkg>@<range>` into a running binary:
   bin: a **string** bin, an object entry **keyed by the package's unscoped name** (even among several
   bins), or a **single-entry** object. A multi-bin object with **no** name match, or a package with **no
   `bin` field**, is a **fail-loud** error (`upx` never guesses which bin to run).
+- **Broken copies** — a satisfying copy whose bin file is missing is skipped, local, global, and extra
+  root alike, with the line `upx: skipped <pkg>@<version> in <dir>, its bin file is missing`. The next
+  satisfying copy runs, then `npx`, or exit **127** under `--local-only`. Only a missing file is skipped:
+  an ambiguous or undeclared bin still fails loud. The library returns the line as `notice`.
 - **Scoped packages** — `@scope/pkg@range` parses on the last `@` and resolves like any package.
 - **Argument boundary** — a **flag** is a token beginning with `-`; `upx`'s own flags are recognized only
   **before** the first non-flag token (the package spec). Everything from the package spec onward belongs
@@ -138,6 +145,7 @@ Every scenario in [`run.feature`](./run.feature) maps to one of these behaviors:
 | **no side effects** | a fallback leaves `node_modules` and the `npm root -g` store unchanged |
 | **transparent passthrough** | stdio inherited; args (incl. a bare `--`) forwarded verbatim; child exit code is `upx`'s |
 | **bin resolution** | differing bin name resolves; name-keyed match among several bins resolves; multi-bin-no-match / no-bin fail loud; a bin without its execute bit runs through its `#!` interpreter |
+| **broken copies** | a satisfying copy with no bin file is skipped with one line, in every place searched; next copy, then npx, or 127 under `--local-only`; the library returns the line |
 | **scoped packages** | `@scope/pkg@range` parses on the last `@` and resolves |
 | **argument boundary** | flag after the spec → child; unknown flag before the spec → fail loud |
 | **fail-loud** | missing / unparseable spec exits non-zero with an `error:` structured message |
