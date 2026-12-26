@@ -36,11 +36,16 @@ How `upx` turns `<pkg>@<range>` into a running binary:
    matching. A non-empty right-hand side that is **not** valid semver (e.g. `next`, `latest`) is a
    **dist-tag**: it cannot be matched against an installed `package.json` version, so `upx` goes straight
    to the npx fallback (npx resolves tags against the registry).
-3. **Search local, then global.** *Local* = walk `node_modules` directories from the current working
+3. **Search local, then global, then the extra roots.** *Local* = walk `node_modules` directories from the current working
    directory up through its ancestors; the **nearest** install whose `package.json` version satisfies
    the range wins. *Global* = the package under `npm root -g`, used only when no local install
    satisfies. That lookup turns off npm's own update check, so finding the folder never contacts the
-   registry. Order: nearest-local → global → npx fallback.
+   registry. *Extra roots* = folders the caller names, used only when neither satisfies, in the order
+   given; the first satisfying copy wins. Each root is checked as the package's **own folder**, then as
+   a folder that **holds** it at `<root>/<pkg>`. A root is not a `node_modules` npm laid out, so its
+   folder name proves nothing: the copy's `package.json` **name must equal** `<pkg>`. A root that does
+   not exist, or holds another package, is skipped. Order: nearest-local → global → extra roots → npx
+   fallback.
 4. **Resolve the bin.** From the chosen install's `package.json` `bin`: a **string** bin, an **object**
    whose key equals the package's unscoped name, or a **single-entry** object → that binary. An object
    with **multiple** bins and **no** key matching the package name — or a package with **no** `bin`
@@ -63,6 +68,8 @@ How `upx` turns `<pkg>@<range>` into a running binary:
   is spawned directly; the **nearest** local install wins, and a local install is preferred over a
   **global** one.
 - **Global install** — with no satisfying local install, a satisfying install under `npm root -g` runs.
+- **Extra roots** — with no satisfying local or global install, a satisfying copy in a folder the caller
+  named runs. With no extra root, resolution is unchanged.
 - **Range semantics** — `<range>` accepts caret, tilde, exact, or any semver range; a bare `upx <pkg>`
   matches any installed version. Matching is `semver.satisfies` against each install's version.
 - **Dist-tag → npx** — a non-semver spec after `@` (a dist-tag) cannot be matched locally and goes to
@@ -97,11 +104,16 @@ How `upx` turns `<pkg>@<range>` into a running binary:
   dist-tag spec is always a miss under `--local-only` — a tag cannot be matched against an installed
   version. Lets a caller ask "run this only if it's already installed" without paying for or triggering a
   registry lookup — the shape of an agent skill's optional "if tool X is installed" step.
+- **`--root <dir>`** — a leading flag, repeatable, also written `--root=<dir>`, that adds an extra root.
+  It lets a caller use a copy that lives outside `node_modules` and the global store, such as an agent
+  harness's plugin folder. A relative folder resolves against the working directory. A missing or empty
+  folder is a **fail-loud** error, and so is a separate value that begins with `-`, since that is a
+  forgotten folder (`--root=-dir` names one that does). `upx` never discovers roots itself.
 - **`--help`** — `upx --help` prints a synopsis, the `<pkg>@<range>` form, the fallback behavior, and one
   example.
 
 **Non-goals** — installing packages (a miss defers to `npx`; `upx` writes nothing to `node_modules` or
-the global store); resolving or rewriting the `npx`→`upx` references inside skills (that is the **setup
+the global store); finding a harness's plugin folders (the caller names them); resolving or rewriting the `npx`→`upx` references inside skills (that is the **setup
 skill**, not this bin — see `universal-plugin`'s `adopt-upx`); pinning versions into a release (that is
 `universal-plugin`'s `plugin bundle`); wrapping or reformatting the child's output (transparent
 passthrough — AXI applies only to `upx`'s own meta-surface); **selecting among multiple bins of one
@@ -124,4 +136,5 @@ Every scenario in [`run.feature`](./run.feature) maps to one of these behaviors:
 | **argument boundary** | flag after the spec → child; unknown flag before the spec → fail loud |
 | **fail-loud** | missing / unparseable spec exits non-zero with an `error:` structured message |
 | **`--local-only`** | hit runs local/global exactly as default; miss exits 127 with a `skipped npx (--local-only)` notice and never invokes npx; a dist-tag under it is always a miss; the global lookup makes no registry request; a `--local-only` after the spec is forwarded to the child |
+| **extra roots** | a root that is the package and one that contains it both resolve; unsatisfying version, other package, and absent folder are skipped; local and global preferred; missing folder fails loud |
 | **`--help`** | `Usage: upx` synopsis, the `<pkg>@<range>` form, the npx-fallback note |

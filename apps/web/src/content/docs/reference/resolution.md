@@ -27,7 +27,7 @@ A non-empty right-hand side that is **not** valid semver (`next`, `latest`) is a
 cannot be matched against an installed `package.json` version, so `upx` goes straight to the `npx`
 fallback — `npx` resolves tags against the registry.
 
-### 3. Search local, then global
+### 3. Search local, then global, then extra folders
 
 **Local** — walk `node_modules` directories from the current working directory up through its
 ancestors. The **nearest** install whose version satisfies the range wins. An install with no readable
@@ -39,7 +39,11 @@ This lookup is **lazy**. `npm root -g` costs a full npm start-up
 ([~75ms measured](../../concepts/measurements/#where-upxs-own-38ms-goes)), so a local hit never pays
 for it.
 
-Order: nearest-local → global → `npx` fallback.
+**Extra folders** — each `--root <dir>`, in the order given, consulted only when neither satisfies. The
+folder is the package itself, or holds it at `<dir>/<pkg>`; either way the `package.json` name must
+equal the package's. A folder that does not exist is skipped.
+
+Order: nearest-local → global → extra folders → `npx` fallback.
 
 ### 4. Resolve the bin
 
@@ -58,7 +62,7 @@ From the chosen install's `package.json` `bin` field:
 ### 5. Spawn, or fall back
 
 On a match, spawn the resolved binary with the child arguments, inheriting stdio, and exit with the
-child's exit code.
+child's exit code. A binary without its execute bit runs through the interpreter its `#!` line names.
 
 On no match, run `npx` with the package spec **exactly as given** — `npx <pkg>` for a bare package,
 `npx <pkg>@<range>` otherwise — plus the child arguments, pass the exit code through, and print a

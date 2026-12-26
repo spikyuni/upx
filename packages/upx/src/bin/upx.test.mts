@@ -437,3 +437,61 @@ process.stdout.write(process.env.FAKE_GLOBAL_ROOT + '\\n')
 	expect(result.status).toBe(127)
 	expect(fs.readFileSync(envFile, 'utf8')).toBe('false')
 })
+
+// ── --root ──
+
+function pluginDir(): string {
+	return path.join(tmpDir, 'plugins', 'acme', '1.4.0')
+}
+
+/** A plugin folder that is the package itself, under a folder name that says nothing about it. */
+function writePlugin(version: string, marker = 'TOOL-P-PLUGIN', name = 'tool-p'): string {
+	writeExecutable(path.join(pluginDir(), 'bin.js'), markerScript(marker))
+	fs.writeFileSync(path.join(pluginDir(), 'package.json'), JSON.stringify({ name, version, bin: 'bin.js' }))
+	return pluginDir()
+}
+
+test('--root runs the copy in a folder that is the package', () => {
+	const result = run(['--root', writePlugin('1.4.0'), 'tool-p@^1.0.0', 'build'])
+	expect(result.stdout).toBe('TOOL-P-PLUGIN build\n')
+	expect(result.status).toBe(0)
+})
+
+test.each(['tool-p', '@acme/tool-p'])('--root runs the copy in a folder that contains %s', (pkg) => {
+	const root = path.join(tmpDir, 'holds')
+	writeStringBinInstall(root, pkg, '1.4.0', 'HELD')
+	const result = run([`--root=${root}`, `${pkg}@^1.0.0`, 'build'])
+	expect(result.stdout).toBe('HELD build\n')
+})
+
+test('--root skips a copy whose version does not satisfy the range', () => {
+	const result = run(['--root', writePlugin('1.4.0'), 'tool-p@^2.0.0'])
+	expect(result.stdout).toContain('NPX-SHIM tool-p@^2.0.0')
+	expect(result.stdout).not.toContain('TOOL-P-PLUGIN')
+})
+
+test('--root skips a folder that holds a different package, or does not exist', () => {
+	const other = writePlugin('1.4.0', 'OTHER', 'other')
+	const result = run(['--local-only', '--root', other, '--root', path.join(tmpDir, 'absent'), 'tool-p@^1.0.0'])
+	expect(result.status).toBe(127)
+	expect(result.stdout).toBe('')
+})
+
+test('a local or global install is preferred over one in an extra root', () => {
+	const root = path.join(tmpDir, 'holds')
+	writeStringBinInstall(root, 'tool-a', '1.9.0', 'ROOT')
+	writeStringBinInstall(root, 'tool-b', '1.9.0', 'ROOT')
+	writeStringBinInstall(globalDir, 'tool-b', '1.4.0', 'TOOL-B-GLOBAL')
+	expect(run(['--root', root, 'tool-a@^1.0.0']).stdout).toContain('TOOL-A-LOCAL')
+	expect(run(['--root', root, 'tool-b@^1.0.0']).stdout).toContain('TOOL-B-GLOBAL')
+})
+
+test('--root with no folder fails loud', () => {
+	const result = run(['--root', '--local-only', 'tool-a'])
+	expect(result.status).toBe(1)
+	expect(result.stderr).toContain('error: --root needs a folder')
+})
+
+test('--help documents --root', () => {
+	expect(run(['--help']).stdout).toContain('--root <dir>')
+})

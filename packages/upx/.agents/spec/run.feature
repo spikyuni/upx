@@ -217,6 +217,48 @@ Feature: upx — the local-first package runner
     When I run "upx tool-a@^1.0.0 --local-only"
     Then stdout contains "TOOL-A-LOCAL --local-only"
 
+  # ── Extra roots ──
+
+  Scenario: --root runs the copy in a folder that is the package
+    Given a folder "plugin" that is the package "tool-p" at version "1.4.0" whose bin prints "TOOL-P-PLUGIN <args>"
+    When I run "upx --root plugin tool-p@^1.0.0 build"
+    Then stdout contains "TOOL-P-PLUGIN build"
+    And the exit code is 0
+
+  Scenario Outline: --root runs the copy in a folder that contains the package
+    Given a folder "holds" with the package "<pkg>" at version "1.4.0" in "holds/<pkg>" whose bin prints "HELD <args>"
+    When I run "upx --root=holds <pkg>@^1.0.0 build"
+    Then stdout contains "HELD build"
+
+    Examples:
+      | pkg          |
+      | tool-p       |
+      | @acme/tool-p |
+
+  Scenario: --root skips a copy whose version does not satisfy the range
+    Given a folder "plugin" that is the package "tool-p" at version "1.4.0" whose bin prints "TOOL-P-PLUGIN"
+    When I run "upx --root plugin tool-p@^2.0.0"
+    Then stdout contains "NPX-SHIM tool-p@^2.0.0"
+    And stdout does not contain "TOOL-P-PLUGIN"
+
+  Scenario: --root skips a folder that holds a different package, or does not exist
+    Given a folder "plugin" that is the package "other" at version "1.4.0"
+    And no folder "absent"
+    When I run "upx --local-only --root plugin --root absent tool-p@^1.0.0"
+    Then the exit code is 127
+
+  Scenario: a local or global install is preferred over one in an extra root
+    Given a folder "holds" with "tool-a" and "tool-b" at version "1.9.0" whose bins print "ROOT"
+    And a global install "tool-b" at version "1.4.0" whose bin prints "TOOL-B-GLOBAL"
+    When I run "upx --root holds tool-a@^1.0.0" and "upx --root holds tool-b@^1.0.0"
+    Then the first stdout contains "TOOL-A-LOCAL"
+    And the second stdout contains "TOOL-B-GLOBAL"
+
+  Scenario: --root with no folder fails loud
+    When I run "upx --root --local-only tool-a"
+    Then the exit code is 1
+    And stderr contains "error: --root needs a folder"
+
   # ── Fail-loud ──
 
   Scenario: no package spec fails loud
@@ -244,3 +286,7 @@ Feature: upx — the local-first package runner
     Then the exit code is 0
     And stdout contains "--local-only"
     And stdout contains "127"
+
+  Scenario: --help documents --root
+    When I run "upx --help"
+    Then stdout contains "--root <dir>"

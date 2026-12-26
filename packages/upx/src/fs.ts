@@ -5,11 +5,13 @@ import type { Install, RunFs } from './run.js'
 
 const isWindows = process.platform === 'win32'
 
-function readInstall(dir: string): Install | undefined {
+/** Reads the install in `dir`. With `name`, the `package.json` must carry that name. */
+function readInstall(dir: string, name?: string): Install | undefined {
 	try {
 		const raw = fsNode.readFileSync(path.join(dir, 'package.json'), 'utf8')
-		const pkg = JSON.parse(raw) as { version?: string; bin?: string | Record<string, string> }
+		const pkg = JSON.parse(raw) as { name?: string; version?: string; bin?: Install['bin'] }
 		if (typeof pkg.version !== 'string') return undefined
+		if (name !== undefined && pkg.name !== name) return undefined
 		return { dir, version: pkg.version, bin: pkg.bin }
 	} catch {
 		return undefined
@@ -183,6 +185,16 @@ export function findGlobalInstall(pkg: string): Install | undefined {
 	return readInstall(packageDirIn(root, pkg))
 }
 
+/** Looks in each extra root for `pkg`: the root itself, then `<root>/<pkg>`. A root is any folder a
+ *  caller names, not a `node_modules` npm laid out, so the folder's name proves nothing and the
+ *  `package.json` name has to match. A root that does not exist holds no install. */
+export function findRootInstalls(pkg: string, roots: string[]): Install[] {
+	return roots
+		.map((root) => path.resolve(root))
+		.flatMap((root) => [readInstall(root, pkg), readInstall(packageDirIn(root, pkg), pkg)])
+		.filter((install) => install !== undefined)
+}
+
 export function spawnBin(binPath: string, args: string[]): number {
 	if (isWindows) {
 		const [command, prefix] = shebangCommand(binPath)
@@ -221,6 +233,7 @@ export function realRunFs(): RunFs {
 	return {
 		findLocalInstalls: (pkg) => findLocalInstalls(pkg, process.cwd()),
 		findGlobalInstall,
+		findRootInstalls,
 		spawnBin,
 		spawnNpx,
 	}

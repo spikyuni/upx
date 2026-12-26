@@ -133,6 +133,27 @@ describe('selectInstall', () => {
 
 // ── resolveBinPath (bin resolution) ──
 
+describe('selectInstall with extra roots', () => {
+	const install = (version: string): Install => ({ dir: `/${version}`, version, bin: 'bin.js' })
+
+	it('does not look in the roots when the global install satisfies', () => {
+		const picked = selectInstall(
+			'^1.0.0',
+			[],
+			() => install('1.1.0'),
+			() => {
+				throw new Error('looked in the roots')
+			},
+		)
+		expect(picked?.version).toBe('1.1.0')
+	})
+
+	it('takes the first root install that satisfies, in the order given', () => {
+		const roots = () => [install('2.0.0'), install('1.2.0'), install('1.9.0')]
+		expect(selectInstall('^1.0.0', [], () => install('3.0.0'), roots)?.version).toBe('1.2.0')
+	})
+})
+
 describe('resolveBinPath', () => {
 	it('resolves a string bin', () => {
 		expect(resolveBinPath('tool-a', 'bin/tool-a.js')).toEqual({ ok: true, bin: 'bin/tool-a.js' })
@@ -242,6 +263,21 @@ describe('parseArgv', () => {
 		})
 	})
 
+	it('collects every --root before the spec, in order, in both spellings', () => {
+		const result = parseArgv(['--root', 'a', '--local-only', '--root=-b', 'tool-a', '--root', 'c'])
+		expect(result).toEqual({
+			ok: true,
+			args: { help: false, localOnly: true, roots: ['a', '-b'], spec: 'tool-a', childArgs: ['--root', 'c'] },
+		})
+	})
+
+	it.each([[['--root']], [['--root=', 'tool-a']], [['--root', '', 'tool-a']], [['--root', '--local-only', 'tool-a']]])(
+		'fails loud when --root has no folder: %j',
+		(argv) => {
+			expect(parseArgv(argv)).toEqual({ ok: false, error: 'error: --root needs a folder' })
+		},
+	)
+
 	it('fails loud when --local-only is the only argument', () => {
 		const result = parseArgv(['--local-only'])
 		expect(result.ok).toBe(false)
@@ -293,6 +329,7 @@ function fakeRunFs(
 	return {
 		findLocalInstalls: () => [],
 		findGlobalInstall: () => undefined,
+		findRootInstalls: () => [],
 		spawnBin: (binPath, args) => {
 			spawnBinCalls.push([binPath, args])
 			return 0

@@ -44,7 +44,7 @@ caller pinned to that major.
 2. **Classify.** A valid semver range drives local-first matching. A dist-tag (`latest`, `next`)
    cannot be matched against an installed `package.json`, so it goes straight to `npx`.
 3. **Search** `node_modules` from the current directory up through its ancestors — nearest wins —
-   then the package under `npm root -g`.
+   then the package under `npm root -g`, then any [extra folders](#extra-folders) you name.
 4. **Resolve the bin** from `package.json`: a string `bin`, an object entry keyed by the package's
    unscoped name, or a single-entry object. Anything ambiguous is a **fail-loud** error; `upx` never
    guesses which binary to run.
@@ -69,6 +69,20 @@ upx --local-only buddy-agent-harness@^1 governance show skill-design --overrides
 `--local-only` must appear before the package spec; anything after the spec is the child's, `upx`'s
 own included. A dist-tag (`@next`, `@latest`) is always a miss under `--local-only` — there's no
 installed version to check a tag against.
+
+## Extra folders
+
+Some copies live outside `node_modules` and the global folder, such as a plugin an agent harness
+installed. `--root <dir>` searches such a folder too:
+
+```sh
+upx --root ~/plugins/acme-cli/1.4.0 acme-cli@^1 build
+```
+
+The folder is either the package itself or one that holds it at `<dir>/<pkg>`. Its `package.json` name
+must match, and its version must satisfy the range. A folder that does not exist is skipped. Repeat
+`--root` to search several, in order. Extra folders come after local and global installs and before
+`npx`, and like every `upx` flag, `--root` goes before the package spec.
 
 ## When not to use it
 
