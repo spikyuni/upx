@@ -44,7 +44,8 @@ caller pinned to that major.
 2. **Classify.** A valid semver range drives local-first matching. A dist-tag (`latest`, `next`)
    cannot be matched against an installed `package.json`, so it goes straight to `npx`.
 3. **Search** `node_modules` from the current directory up through its ancestors — nearest wins —
-   then the package under `npm root -g`.
+   then the package under `npm root -g`, then any [extra folders](#extra-folders) you name.
+   A copy whose bin file is missing is skipped, with a line on stderr that names it.
 4. **Resolve the bin** from `package.json`: a string `bin`, an object entry keyed by the package's
    unscoped name, or a single-entry object. Anything ambiguous is a **fail-loud** error; `upx` never
    guesses which binary to run.
@@ -70,6 +71,46 @@ upx --local-only buddy-agent-harness@^1 governance show skill-design --overrides
 own included. A dist-tag (`@next`, `@latest`) is always a miss under `--local-only` — there's no
 installed version to check a tag against.
 
+## Extra folders
+
+Some copies live outside `node_modules` and the global folder, such as a plugin an agent harness
+installed. `--root <dir>` searches such a folder too:
+
+```sh
+upx --root ~/plugins/acme-cli/1.4.0 acme-cli@^1 build
+```
+
+The folder is either the package itself or one that holds it at `<dir>/<pkg>`. Its `package.json` name
+must match, and its version must satisfy the range. A folder that does not exist is skipped. Repeat
+`--root` to search several, in order. Extra folders come after local and global installs and before
+`npx`, and like every `upx` flag, `--root` goes before the package spec.
+
+## Use it from Node
+
+A Node program can depend on `@repobuddy/upx` and call it directly, with no `upx` on `PATH`:
+
+```js
+import { resolvePackage, runPackage } from '@repobuddy/upx'
+
+const result = runPackage('acme-cli@^1', {
+	args: ['build'],
+	roots: ['/path/to/plugins/acme-cli/1.4.0'],
+	localOnly: true,
+})
+if (result.kind === 'error') console.error(result.message)
+process.exitCode = result.code
+```
+
+| Function | Returns |
+| --- | --- |
+| `resolvePackage(spec, { roots })` | `{ kind: 'installed', pkg, version, dir, bin, notice? }`, `{ kind: 'missing', pkg, range, notice? }`, or `{ kind: 'error', message, notice? }`. Runs nothing. |
+| `runPackage(spec, { args, roots, localOnly })` | `{ kind: 'exit', code, notice? }`, or `{ kind: 'error', code: 1, message, notice? }` when the spec or the package's bin is unusable. |
+
+Every option is optional. Both functions resolve as the command does, and both are synchronous:
+`runPackage` returns when the child exits, and the child inherits your program's stdio. With
+`localOnly`, a miss is code **127**. The library prints nothing itself; `notice` is what the command
+would print: a line for each broken copy it skipped, and one on a miss. `runPackage` throws only when the operating system cannot start the child.
+
 ## When not to use it
 
 `upx` is a latency fix, not a correctness fix.
@@ -90,6 +131,7 @@ installed version to check a tag against.
 | Code shipped to unknown machines | `npx <pkg>@<exact>` |
 | A dist-tag (`@latest`, `@next`) | `npx` |
 | A declared dependency in your own package scripts | `node_modules/.bin`, via your package manager |
+| A Node program that has to run another package's CLI | `runPackage` from `@repobuddy/upx` |
 | The CLI exposes a library API and you control the call site | Import it in-process — no runner at all |
 | An optional step: run a tool only if it's already installed, never download it | `upx --local-only <pkg>@<range>` (exit 127 means "not installed") |
 

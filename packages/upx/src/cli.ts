@@ -13,6 +13,7 @@ if (outcome.kind === 'help') {
 }
 
 if (outcome.kind === 'error') {
+	if (outcome.notice) process.stderr.write(`${outcome.notice}\n`)
 	process.stderr.write(`${outcome.message}\n`)
 	process.exit(1)
 }

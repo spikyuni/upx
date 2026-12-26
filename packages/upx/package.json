@@ -25,6 +25,10 @@
 		"upx": "bin/upx.mjs"
 	},
 	"exports": {
+		".": {
+			"types": "./dist/index.d.mts",
+			"default": "./dist/index.mjs"
+		},
 		"./cli": "./dist/upx.mjs",
 		"./package.json": "./package.json"
 	},
@@ -32,7 +36,8 @@
 		"LICENSE",
 		"README.md",
 		"bin",
-		"dist"
+		"dist",
+		"CHANGELOG.md"
 	],
 	"scripts": {
 		"build": "tsdown",
