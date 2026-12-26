@@ -1,5 +1,12 @@
 # @repobuddy/upx
 
+## 0.3.1
+
+### Patch Changes
+
+- 6b777e4: Start faster: `semver` is bundled into the package instead of loaded as a dependency.
+- 2d28ae9: Point repository, homepage, and bugs at spikyuni/upx.
+
 ## 0.3.0
 
 ### Minor Changes
