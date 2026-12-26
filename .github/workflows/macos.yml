@@ -1,0 +1,67 @@
+name: macos
+# Tests `main` on macOS each night, when something was merged since it last passed there.
+# To test a branch, start it by hand there. When GitHub has no Mac, the next night tries again. When a test fails, it opens an issue.
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos
+  cancel-in-progress: false
+
+jobs:
+  due:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      due: ${{ steps.passed.outputs.due }}
+    steps:
+      - id: passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/macos.yml/runs?branch=main&status=success&head_sha=${{ github.sha }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api "$RUNS" --jq .total_count)
+          echo "passed on this commit: $passed"
+          if [ "$passed" = 0 ]; then echo due=true; else echo due=false; fi >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    uses: spikyuni/.github/.github/workflows/pnpm-verify.yml@v1
+    with:
+      codecov: false
+      os: '["macos-latest"]'
+      # Linux and Windows cover the other Node line on every pull request.
+      node-version: '["lts/*"]'
+
+  report:
+    needs: verify
+    if: always() && needs.verify.result != 'success' && needs.verify.result != 'skipped' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          TITLE: The nightly tests fail on macOS
+        run: |
+          set -euo pipefail
+          # A job that got no Mac has no steps. One that hangs until GitHub ends it has steps, and the conclusion `cancelled`.
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" \
+            --jq '[.jobs[] | select((.name | contains("macos")) and .conclusion != "success" and (.steps | length) > 0)] | length')
+          if [ "$failed" = 0 ]; then echo 'No Mac was free. The next night tries again.'; exit 0; fi
+          body="The tests of \`main\` failed, or did not end, on macOS at $COMMIT: $LINK"
+          open=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$TITLE\") | .number][0] // empty")
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else gh issue create --title "$TITLE" --label bug --body "$body"; fi
