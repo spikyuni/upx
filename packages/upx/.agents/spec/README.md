@@ -1,6 +1,6 @@
 ---
 spec-type: behavioral
-concept: [run, axi]
+concept: [run, axi, library]
 ---
 
 # upx — the local-first package runner
@@ -109,6 +109,12 @@ How `upx` turns `<pkg>@<range>` into a running binary:
   harness's plugin folder. A relative folder resolves against the working directory. A missing or empty
   folder is a **fail-loud** error, and so is a separate value that begins with `-`, since that is a
   forgotten folder (`--root=-dir` names one that does). `upx` never discovers roots itself.
+- **Library** — `@repobuddy/upx` exports two synchronous functions, so a Node program needs no `upx` on
+  `PATH`. `resolvePackage(spec, { roots })` returns the copy the command would run (`installed`),
+  `missing`, or `error`, and runs nothing. `runPackage(spec, { args, roots, localOnly })` does what the
+  command does and returns `{ kind: 'exit', code, notice? }`, or `{ kind: 'error', code: 1, message }`
+  when nothing could run. A `localOnly` miss is code **127**. The library **prints nothing**: the notice
+  and the error text are returned, and the child still inherits stdio.
 - **`--help`** — `upx --help` prints a synopsis, the `<pkg>@<range>` form, the fallback behavior, and one
   example.
 
@@ -137,4 +143,5 @@ Every scenario in [`run.feature`](./run.feature) maps to one of these behaviors:
 | **fail-loud** | missing / unparseable spec exits non-zero with an `error:` structured message |
 | **`--local-only`** | hit runs local/global exactly as default; miss exits 127 with a `skipped npx (--local-only)` notice and never invokes npx; a dist-tag under it is always a miss; the global lookup makes no registry request; a `--local-only` after the spec is forwarded to the child |
 | **extra roots** | a root that is the package and one that contains it both resolve; unsatisfying version, other package, and absent folder are skipped; local and global preferred; missing folder fails loud |
+| **library** | built package resolves and runs with no `upx` on PATH; extra roots; npx fallback returns the notice; `localOnly` miss is 127 with no registry request; errors carry code 1 |
 | **`--help`** | `Usage: upx` synopsis, the `<pkg>@<range>` form, the npx-fallback note |

@@ -259,6 +259,52 @@ Feature: upx — the local-first package runner
     Then the exit code is 1
     And stderr contains "error: --root needs a folder"
 
+  # ── Library ──
+
+  Scenario: the library resolves and runs a bin with no upx on PATH
+    Given no "upx" on PATH
+    When a Node program imports "@repobuddy/upx" and calls resolvePackage("tool-a@^1.0.0")
+    Then it returns kind "installed" with version "1.2.3", the package folder, and the bin's path
+    When it calls runPackage("tool-a@^1.0.0", { args: ["build", "--flag"] })
+    Then stdout contains "TOOL-A-LOCAL build --flag"
+    And it returns kind "exit" with code 0
+
+  Scenario: the library chooses the copy in an extra root by its version
+    Given a folder "plugin" that is the package "tool-p" at version "1.4.0" whose bin prints "TOOL-P-PLUGIN"
+    When a Node program calls runPackage("tool-p@^1.0.0", { roots: ["plugin"] })
+    Then stdout contains "TOOL-P-PLUGIN"
+    When it calls resolvePackage("tool-p@^2.0.0", { roots: ["plugin"] })
+    Then it returns kind "missing"
+
+  Scenario: the library runs the copy in an extra root that contains the package
+    Given a folder "holds" with the package "tool-p" at version "1.4.0" in "holds/tool-p" whose bin prints "HELD"
+    When a Node program calls runPackage("tool-p@^1.0.0", { roots: ["holds"] })
+    Then stdout contains "HELD"
+
+  Scenario: the library falls back to npx on a miss, and returns the notice instead of printing it
+    When a Node program calls runPackage("cowsay@^1.0.0", { args: ["hi"] })
+    Then stdout contains "NPX-SHIM cowsay@^1.0.0 hi"
+    And the returned notice contains "using npx"
+    And the library prints nothing
+
+  Scenario Outline: a localOnly library miss is 127, with no registry request
+    When a Node program calls runPackage("<spec>", { localOnly: true })
+    Then it returns kind "exit" with code 127
+    And npx is never invoked
+    And npm's own update check is turned off for the global lookup
+
+    Examples:
+      | spec          |
+      | cowsay@^1.0.0 |
+      | tool-a@next   |
+
+  Scenario: the library returns a fail-loud error with a non-zero code
+    Given a local install "multi" at version "1.0.0" declaring bins "x" and "y"
+    When a Node program calls runPackage("multi@^1.0.0")
+    Then it returns kind "error" with code 1
+    When it calls runPackage("tool-a", { roots: [""] })
+    Then it returns kind "error" with code 1
+
   # ── Fail-loud ──
 
   Scenario: no package spec fails loud

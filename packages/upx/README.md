@@ -84,6 +84,32 @@ must match, and its version must satisfy the range. A folder that does not exist
 `--root` to search several, in order. Extra folders come after local and global installs and before
 `npx`, and like every `upx` flag, `--root` goes before the package spec.
 
+## Use it from Node
+
+A Node program can depend on `@repobuddy/upx` and call it directly, with no `upx` on `PATH`:
+
+```js
+import { resolvePackage, runPackage } from '@repobuddy/upx'
+
+const result = runPackage('acme-cli@^1', {
+	args: ['build'],
+	roots: ['/path/to/plugins/acme-cli/1.4.0'],
+	localOnly: true,
+})
+if (result.kind === 'error') console.error(result.message)
+process.exitCode = result.code
+```
+
+| Function | Returns |
+| --- | --- |
+| `resolvePackage(spec, { roots })` | `{ kind: 'installed', pkg, version, dir, bin }`, `{ kind: 'missing', pkg, range }`, or `{ kind: 'error', message }`. Runs nothing. |
+| `runPackage(spec, { args, roots, localOnly })` | `{ kind: 'exit', code, notice? }`, or `{ kind: 'error', code: 1, message }` when the spec or the package's bin is unusable. |
+
+Every option is optional. Both functions resolve as the command does, and both are synchronous:
+`runPackage` returns when the child exits, and the child inherits your program's stdio. With
+`localOnly`, a miss is code **127**. The library prints nothing itself; `notice` is the line the command
+would print on a miss. `runPackage` throws only when the operating system cannot start the child.
+
 ## When not to use it
 
 `upx` is a latency fix, not a correctness fix.
@@ -104,6 +130,7 @@ must match, and its version must satisfy the range. A folder that does not exist
 | Code shipped to unknown machines | `npx <pkg>@<exact>` |
 | A dist-tag (`@latest`, `@next`) | `npx` |
 | A declared dependency in your own package scripts | `node_modules/.bin`, via your package manager |
+| A Node program that has to run another package's CLI | `runPackage` from `@repobuddy/upx` |
 | The CLI exposes a library API and you control the call site | Import it in-process — no runner at all |
 | An optional step: run a tool only if it's already installed, never download it | `upx --local-only <pkg>@<range>` (exit 127 means "not installed") |
 

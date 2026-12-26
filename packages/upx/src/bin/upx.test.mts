@@ -495,3 +495,93 @@ test('--root with no folder fails loud', () => {
 test('--help documents --root', () => {
 	expect(run(['--help']).stdout).toContain('--root <dir>')
 })
+
+// ── library ──
+// A separate Node program imports the built package by its public name. Its PATH holds the `npm`
+// and `npx` shims and a `node` for their shebangs, and nothing else, so no `upx` can be on it.
+
+function runLibrary(call: string, input: unknown) {
+	const program = path.resolve('src/bin/library-caller.mjs')
+	const nodeDir = path.join(tmpDir, 'node-only')
+	if (!isWindows && !fs.existsSync(nodeDir)) {
+		fs.mkdirSync(nodeDir)
+		fs.symlinkSync(process.execPath, path.join(nodeDir, 'node'))
+	}
+	const env: NodeJS.ProcessEnv = { ...process.env, FAKE_GLOBAL_ROOT: globalDir }
+	// Windows names it `Path`; two spellings in one environment would leave the winner to chance.
+	for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key]
+	const node = isWindows ? path.dirname(process.execPath) : nodeDir
+	env.PATH = `${binDir}${path.delimiter}${node}`
+	for (const dir of env.PATH.split(path.delimiter)) {
+		expect(fs.readdirSync(dir).filter((name) => /^upx(\.|$)/i.test(name))).toEqual([])
+	}
+	const result = spawnSync(process.execPath, [program, call, JSON.stringify(input)], { cwd, encoding: 'utf8', env })
+	return { ...result, returned: JSON.parse(result.stderr) }
+}
+
+test('the library resolves and runs a bin with no upx on PATH', () => {
+	const dir = fs.realpathSync(path.join(localNodeModules(), 'tool-a'))
+	const resolved = runLibrary('resolvePackage', ['tool-a@^1.0.0']).returned
+	expect({ ...resolved, dir: fs.realpathSync(resolved.dir), bin: fs.realpathSync(resolved.bin) }).toEqual({
+		kind: 'installed',
+		pkg: 'tool-a',
+		version: '1.2.3',
+		dir,
+		bin: path.join(dir, 'bin.js'),
+	})
+
+	const ran = runLibrary('runPackage', ['tool-a@^1.0.0', { args: ['build', '--flag'] }])
+	expect(ran.stdout).toBe('TOOL-A-LOCAL build --flag\n')
+	expect(ran.returned).toEqual({ kind: 'exit', code: 0 })
+})
+
+test('the library runs the copy in an extra root when its version satisfies the range', () => {
+	const ran = runLibrary('runPackage', ['tool-p@^1.0.0', { roots: [writePlugin('1.4.0')] }])
+	expect(ran.stdout).toContain('TOOL-P-PLUGIN')
+	expect(ran.returned).toEqual({ kind: 'exit', code: 0 })
+})
+
+test('the library runs the copy in an extra root that contains the package', () => {
+	const root = path.join(tmpDir, 'holds')
+	writeStringBinInstall(root, 'tool-p', '1.4.0', 'HELD')
+	expect(runLibrary('runPackage', ['tool-p@^1.0.0', { roots: [root] }]).stdout).toContain('HELD')
+})
+
+test('the library skips the copy in an extra root when its version does not satisfy the range', () => {
+	const ran = runLibrary('resolvePackage', ['tool-p@^2.0.0', { roots: [writePlugin('1.4.0')] }])
+	expect(ran.returned).toEqual({ kind: 'missing', pkg: 'tool-p', range: '^2.0.0' })
+})
+
+test('the library falls back to npx on a miss, and returns the notice instead of printing it', () => {
+	const ran = runLibrary('runPackage', ['cowsay@^1.0.0', { args: ['hi'] }])
+	expect(ran.stdout).toBe('NPX-SHIM cowsay@^1.0.0 hi\n')
+	expect(ran.returned).toEqual({
+		kind: 'exit',
+		code: 0,
+		notice: 'upx: no installed cowsay satisfies "^1.0.0", using npx',
+	})
+})
+
+test.each(['cowsay@^1.0.0', 'tool-a@next'])(
+	'a localOnly library miss on %s is 127, with no registry request',
+	(spec) => {
+		// npx is never started, and the one npm call that is made has npm's own update check turned off.
+		writeShimOnPath('npx', `process.stdout.write('NPX-SHIM')\n`)
+		writeShimOnPath(
+			'npm',
+			`const quiet = process.env.npm_config_update_notifier === 'false'
+process.stdout.write(process.argv.slice(2).join(' ') === 'root -g' && quiet ? process.env.FAKE_GLOBAL_ROOT : '')
+if (!quiet) process.stderr.write('npm may contact the registry')
+`,
+		)
+		const ran = runLibrary('runPackage', [spec, { localOnly: true }])
+		expect(ran.returned).toMatchObject({ kind: 'exit', code: 127 })
+		expect(ran.stdout).toBe('')
+	},
+)
+
+test('the library returns a fail-loud error with a non-zero code', () => {
+	writeMultiBinInstall(localNodeModules(), 'multi', '1.0.0', [{ name: 'x' }, { name: 'y' }])
+	expect(runLibrary('runPackage', ['multi@^1.0.0', { roots: [] }]).returned).toMatchObject({ kind: 'error', code: 1 })
+	expect(runLibrary('runPackage', ['tool-a', { roots: [''] }]).returned).toMatchObject({ kind: 'error', code: 1 })
+})
