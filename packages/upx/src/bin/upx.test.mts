@@ -642,3 +642,10 @@ test('the library skips a broken copy, and returns the line instead of printing 
 	expect(runLibrary('resolvePackage', ['tool-a@^1.0.0']).returned).toMatchObject({ kind: 'missing', notice })
 	expect(runLibrary('runPackage', ['tool-a@^1.0.0', { localOnly: true }]).returned).toMatchObject({ code: 127 })
 })
+
+test.each(['upx.mjs', 'index.mjs'])('dist/%s loads nothing but Node built-ins', (file) => {
+	const code = fs.readFileSync(path.resolve('dist', file), 'utf8')
+	const imports = [...code.matchAll(/^(?:import|export)\b.*?from\s*"([^"]+)"/gm)].map((match) => match[1])
+	expect(imports).not.toHaveLength(0)
+	expect(imports.filter((name) => !name?.startsWith('node:'))).toEqual([])
+})

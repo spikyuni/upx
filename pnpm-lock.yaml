@@ -199,10 +199,6 @@ importers:
         version: 6.0.3
 
   packages/upx:
-    dependencies:
-      semver:
-        specifier: ^7.8.1
-        version: 7.8.5
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -213,6 +209,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.0.0
         version: 5.0.3(vitest@5.0.3)
+      semver:
+        specifier: ^7.8.1
+        version: 7.8.5
       tsdown:
         specifier: ^0.23.0
         version: 0.23.0(@volar/typescript@2.4.28(typescript@6.0.3))(typescript@6.0.3)

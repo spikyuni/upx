@@ -1,5 +1,7 @@
 import * as path from 'node:path'
-import * as semver from 'semver'
+// Each function by its own path, so the bundle carries only the part of semver `upx` uses.
+import satisfies from 'semver/functions/satisfies.js'
+import validRange from 'semver/ranges/valid.js'
 
 /** One candidate install of a package — local (an ancestor `node_modules`) or global (`npm root
  *  -g`). `bin` is `package.json`'s raw `bin` field, unresolved. */
@@ -75,7 +77,7 @@ export function parseSpec(spec: string): ParseSpecResult {
 /** A valid semver range drives local-first matching; a non-empty non-semver spec (`next`,
  *  `latest`) is a dist-tag that can't be matched against an installed `package.json` version. */
 export function isSemverRange(range: string): boolean {
-	return semver.validRange(range) !== null
+	return validRange(range) !== null
 }
 
 /** Nearest-local → global → extra roots, first install whose version satisfies `range`. `locals` must already be
@@ -94,7 +96,7 @@ export function selectInstall(
 	getRootInstalls: () => Install[] = () => [],
 	isUsable: (install: Install) => boolean = () => true,
 ): Install | undefined {
-	const matches = (install: Install) => semver.satisfies(install.version, range) && isUsable(install)
+	const matches = (install: Install) => satisfies(install.version, range) && isUsable(install)
 	const local = locals.find(matches)
 	if (local) return local
 	const globalInstall = getGlobalInstall()
