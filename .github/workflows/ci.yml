@@ -10,10 +10,13 @@ permissions:
   contents: read
 
 jobs:
-  # `upx` resolves paths and spawns binaries, so it is verified on every host it
-  # claims to run on, and on both Node LTS lines `engines` admits.
+  # `upx` resolves paths and spawns binaries, and does both differently on Windows, so it is
+  # verified there and on Linux, on both Node LTS lines `engines` admits.
+  # GitHub is often short of Macs, so nothing here waits for one. macOS takes the same code path as
+  # Linux, and the `macos` workflow tests `main` there each night.
   verify:
     uses: spikyuni/.github/.github/workflows/pnpm-verify.yml@v1
     with:
       # `pnpm verify` produces no coverage report to upload.
       codecov: false
+      os: '["ubuntu-latest", "windows-latest"]'
